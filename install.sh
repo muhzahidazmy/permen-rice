@@ -100,7 +100,9 @@ detect_distro() {
   DISTRO_NAME="${PRETTY_NAME:-$ID}"
 }
 
-# Packages per distro. "a|b" means: first name that exists.
+# Packages per distro. "a|b" means: skip if any of them is installed (they are
+# alternatives that conflict, e.g. tuned-ppd vs power-profiles-daemon, or
+# rpmfusion ffmpeg vs ffmpeg-free), otherwise install the first that exists.
 # Required ones stop the install when they cannot be found.
 pkgs_required() {
   case "$DISTRO" in
@@ -112,17 +114,17 @@ pkgs_required() {
 pkgs_optional() {
   case "$DISTRO" in
     fedora) echo "ghostty kitty fuzzel python3-pillow playerctl wireplumber brightnessctl wlsunset
-      wl-clipboard wf-recorder ffmpeg-free libnotify NetworkManager bluez upower power-profiles-daemon
+      wl-clipboard wf-recorder ffmpeg-free|ffmpeg libnotify NetworkManager bluez upower tuned-ppd|power-profiles-daemon|tlp
       polkit fish starship fastfetch btop cava qt6-qtmultimedia qt6-qtsvg qt6-qtwayland
       papirus-icon-theme xdg-desktop-portal-gnome gnome-keyring xwayland-satellite rsync git
       google-noto-color-emoji-fonts" ;;
     arch) echo "ghostty kitty fuzzel python-pillow playerctl wireplumber brightnessctl wlsunset
       wl-clipboard wf-recorder ffmpeg libnotify networkmanager bluez bluez-utils upower
-      power-profiles-daemon polkit fish starship fastfetch btop cava qt6-multimedia qt6-svg
+      power-profiles-daemon|tuned-ppd|tlp polkit fish starship fastfetch btop cava qt6-multimedia qt6-svg
       qt6-wayland papirus-icon-theme xdg-desktop-portal-gnome gnome-keyring xwayland-satellite rsync
       git noto-fonts-emoji" ;;
     debian|ubuntu) echo "ghostty kitty fuzzel python3-pil playerctl wireplumber brightnessctl wlsunset
-      wl-clipboard wf-recorder ffmpeg libnotify-bin network-manager bluez upower power-profiles-daemon
+      wl-clipboard wf-recorder ffmpeg libnotify-bin network-manager bluez upower power-profiles-daemon|tuned-ppd|tlp
       polkitd|policykit-1 fish starship fastfetch btop cava qml6-module-qtmultimedia
       qt6-svg-plugins|libqt6svg6 qt6-wayland xdg-desktop-portal-gnome gnome-keyring xwayland-satellite
       papirus-icon-theme rsync git fonts-noto-color-emoji
@@ -146,6 +148,17 @@ pkg_installed() {
     fedora) rpm -q "$1" >/dev/null 2>&1 ;;
     arch)   pacman -Qi "$1" >/dev/null 2>&1 ;;
     debian|ubuntu) dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed' ;;
+  esac
+}
+
+install_pkgs() {
+  case "$DISTRO" in
+    fedora)
+      local skip=(--setopt=strict=0)
+      dnf --version 2>/dev/null | grep -q dnf5 && skip=(--skip-unavailable)
+      ROOT_REASON="installing packages" root dnf -y install "${skip[@]}" "$@" ;;
+    arch)   ROOT_REASON="installing packages" root pacman -S --needed --noconfirm "$@" ;;
+    debian|ubuntu) ROOT_REASON="installing packages" root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
   esac
 }
 
@@ -183,8 +196,12 @@ install_packages() {
       IFS='|' read -r -a names <<<"$spec"
       for name in "${names[@]}"; do
         if pkg_installed "$name"; then pick="-"; break; fi
-        if pkg_exists "$name"; then pick=$name; break; fi
       done
+      if [[ -z "$pick" ]]; then
+        for name in "${names[@]}"; do
+          if pkg_exists "$name"; then pick=$name; break; fi
+        done
+      fi
       if [[ "$pick" == "-" ]]; then item "${c_ok}✓${c_off}" "$name ${c_dim}(installed)${c_off}"
       elif [[ -n "$pick" ]]; then want+=("$pick"); ((required)) && want_required+=("$pick"); item "${c_info}+${c_off}" "$pick ${c_dim}(will install)${c_off}"
       elif [[ "$DISTRO" == arch && -n "$AUR_HELPER" ]]; then aur+=("${names[0]}"); item "${c_info}+${c_off}" "${names[0]} ${c_dim}(AUR)${c_off}"
@@ -196,14 +213,14 @@ install_packages() {
 
   if ((${#want[@]})); then
     say "Installing ${#want[@]} packages: ${want[*]}"
-    case "$DISTRO" in
-      fedora)
-        local skip="--setopt=strict=0"
-        dnf --version 2>/dev/null | grep -q dnf5 && skip="--skip-unavailable"
-        ROOT_REASON="installing packages" root dnf -y install "$skip" "${want[@]}" ;;
-      arch)   ROOT_REASON="installing packages" root pacman -S --needed --noconfirm "${want[@]}" ;;
-      debian|ubuntu) ROOT_REASON="installing packages" root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${want[@]}" ;;
-    esac
+    if ! install_pkgs "${want[@]}"; then
+      # One conflicting package must not block the rest: retry one at a time.
+      warn "The package manager refused the whole set (conflict?). Installing one by one:"
+      for name in "${want[@]}"; do
+        pkg_installed "$name" && continue
+        install_pkgs "$name" || warn "skipped $name (conflicts with something installed, or unavailable)"
+      done
+    fi
   else
     ok "all available packages already installed"
   fi
