@@ -33,17 +33,30 @@ PanelWindow {
     }
     onVisibleChanged: if (!visible) { Control.page = "main"; clearPassword(); if (bt) bt.discovering = false; }
 
-    function clearPassword() { pwInput.text = ""; wifiPass.ssid = ""; }
+    function clearPassword() { pwInput.text = ""; wifiPass.ssid = ""; hiddenSsid.text = ""; wifiPass.hidden = false; }
     function submitPassword() {
-        if (!wifiPass.ssid || connectingSsid !== "") return;
-        const ssid = wifiPass.ssid;
+        if (connectingSsid !== "") return;
+        const hidden = wifiPass.hidden;
+        const ssid = hidden ? hiddenSsid.text : wifiPass.ssid;
+        if (!ssid) return;
+        // SSIDs are at most 32 bytes and never contain control characters.
+        if (hidden && (/[\x00-\x1f\x7f]/.test(ssid) || unescape(encodeURIComponent(ssid)).length > 32)) {
+            wifiError = "Nama jaringan tidak valid (maksimal 32 byte, tanpa karakter kontrol).";
+            return;
+        }
         const password = pwInput.text;
         clearPassword();
-        connectWifi({ ssid: ssid }, password === "" ? undefined : password);
+        connectWifi({ ssid: ssid, hidden: hidden }, password === "" ? undefined : password);
         panel.forceActiveFocus();
     }
+    function openHidden() {
+        clearPassword();
+        wifiError = ""; wifiMessage = "";
+        wifiPass.hidden = true;
+        hiddenSsid.forceActiveFocus();
+    }
     function back() {
-        if (wifiPass.ssid !== "") { clearPassword(); panel.forceActiveFocus(); }
+        if (wifiPass.ssid !== "" || wifiPass.hidden) { clearPassword(); panel.forceActiveFocus(); }
         else if (page !== "main") Control.page = "main";
         else Control.open = false;
     }
@@ -58,6 +71,8 @@ PanelWindow {
                 [drop0, drop1, drop2, drop3, drop4, drop5].forEach(a => a.restart());
             } else cc.clearPassword();
         }
+        // Wait for the page switch (which clears the form) before opening it.
+        function onHiddenWifiRequestChanged() { Qt.callLater(cc.openHidden); }
     }
 
     readonly property var bt: Bluetooth.defaultAdapter
@@ -151,13 +166,14 @@ PanelWindow {
         connectTimedOut = false;
         pendingPassword = password || "";
         connect.stdinEnabled = true;
-        connect.command = pendingPassword !== ""
+        // Hidden networks do not broadcast their name, so nmcli must probe for it.
+        connect.command = (pendingPassword !== ""
             ? ["nmcli", "--wait", "30", "--ask", "dev", "wifi", "connect", n.ssid]
-            : ["nmcli", "--wait", "30", "dev", "wifi", "connect", n.ssid];
+            : ["nmcli", "--wait", "30", "dev", "wifi", "connect", n.ssid]).concat(n.hidden ? ["hidden", "yes"] : []);
         connect.running = true;
         connectGuard.restart();
     }
-    QtObject { id: wifiPass; property string ssid: "" }
+    QtObject { id: wifiPass; property string ssid: ""; property bool hidden: false }
 
     // ---------- audio ----------
     readonly property var sinks: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio !== null)
@@ -481,13 +497,37 @@ PanelWindow {
             Text {
                 visible: cc.page === "wifi"
                 width: parent.width; wrapMode: Text.Wrap
-                text: cc.wifiError || cc.scanError || (cc.connectingSsid ? "Menghubungkan ke " + cc.connectingSsid + "…" : cc.scanning ? "Memindai jaringan…" : cc.wifiMessage || "Pilih jaringan. Untuk jaringan terkunci, isi kata sandi atau gunakan profil tersimpan.")
+                text: cc.wifiError || (wifiPass.hidden ? "Jaringan tersembunyi: ketik namanya (SSID) persis, termasuk huruf besar-kecil. Kosongkan kata sandi untuk jaringan terbuka." : "") || cc.scanError || (cc.connectingSsid ? "Menghubungkan ke " + cc.connectingSsid + "…" : cc.scanning ? "Memindai jaringan…" : cc.wifiMessage || "Pilih jaringan. Untuk jaringan terkunci, isi kata sandi atau gunakan profil tersimpan.")
                 font.family: Theme.font; font.pixelSize: 14; font.weight: Font.Medium; color: Theme.ink
+            }
+
+            // Hidden network: the name has to be typed, it is never in the scan list.
+            Tile {
+                visible: cc.page === "wifi" && wifiPass.hidden
+                width: parent.width; height: 56 + 4; depth: 4; radius: 16; face: "#FFFFFF"
+                TextInput {
+                    id: hiddenSsid
+                    objectName: "wifiHiddenSsid"
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: if (activeFocus) cc.reveal(hiddenSsid)
+                    anchors { left: parent.left; leftMargin: 16; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter; verticalCenterOffset: -2 }
+                    maximumLength: 32
+                    clip: true
+                    font.family: Theme.font; font.pixelSize: 17; font.weight: Font.Bold; color: Theme.ink
+                    cursorDelegate: Rectangle { width: 3; color: Theme.ink; radius: 1 }
+                    selectByMouse: true
+                    selectionColor: Theme.ink; selectedTextColor: Theme.cream
+                    Keys.onReturnPressed: pwInput.forceActiveFocus()
+                    Keys.onEnterPressed: pwInput.forceActiveFocus()
+                    Keys.onEscapePressed: { cc.clearPassword(); panel.forceActiveFocus(); }
+                    Text { width: parent.width; elide: Text.ElideRight; visible: hiddenSsid.text === ""; text: "Nama jaringan (SSID)"; font.family: Theme.font; font.pixelSize: 15; font.weight: Font.Bold; color: Theme.muted }
+                }
+                FocusRing { visible: hiddenSsid.activeFocus }
             }
 
             // Optional password: blank submits through the saved NetworkManager profile.
             Tile {
-                visible: cc.page === "wifi" && wifiPass.ssid !== ""
+                visible: cc.page === "wifi" && (wifiPass.ssid !== "" || wifiPass.hidden)
                 width: parent.width; height: 56 + 4; depth: 4; radius: 16; face: "#FFFFFF"
                 TextInput {
                     id: pwInput
@@ -503,16 +543,18 @@ PanelWindow {
                     Keys.onReturnPressed: cc.submitPassword()
                     Keys.onEnterPressed: cc.submitPassword()
                     Keys.onEscapePressed: { cc.clearPassword(); panel.forceActiveFocus(); }
-                    Text { width: parent.width; elide: Text.ElideRight; visible: pwInput.text === ""; text: "Kata sandi " + wifiPass.ssid; font.family: Theme.font; font.pixelSize: 15; font.weight: Font.Bold; color: Theme.muted }
+                    Text { width: parent.width; elide: Text.ElideRight; visible: pwInput.text === ""; text: wifiPass.hidden ? "Kata sandi (kosongkan jika terbuka)" : "Kata sandi " + wifiPass.ssid; font.family: Theme.font; font.pixelSize: 15; font.weight: Font.Bold; color: Theme.muted }
                 }
                 FocusRing { visible: pwInput.activeFocus }
             }
 
             ActionRow {
-                visible: cc.page === "wifi" && wifiPass.ssid !== ""
+                visible: cc.page === "wifi" && (wifiPass.ssid !== "" || wifiPass.hidden)
                 width: parent.width
-                title: "Sambungkan"
-                sub: "Enter · kosongkan untuk profil tersimpan · Esc batal"
+                enabled: !wifiPass.hidden || hiddenSsid.text !== ""
+                opacity: enabled ? 1 : 0.6
+                title: wifiPass.hidden ? "Sambungkan ke jaringan tersembunyi" : "Sambungkan"
+                sub: wifiPass.hidden ? "Enter · Esc batal" : "Enter · kosongkan untuk profil tersimpan · Esc batal"
                 onClicked: cc.submitPassword()
             }
 
@@ -586,6 +628,16 @@ PanelWindow {
                                 else cc.connectWifi(modelData);
                             }
                         }
+                    }
+                    ActionRow {
+                        objectName: "wifiHiddenRow"
+                        visible: cc.page === "wifi" && Status.wifiRadio && !wifiPass.hidden
+                        width: list.width
+                        enabled: cc.connectingSsid === ""
+                        opacity: enabled ? 1 : 0.6
+                        title: "Jaringan tersembunyi…"
+                        sub: "Tambah Wi-Fi yang tidak menyiarkan namanya"
+                        onClicked: cc.openHidden()
                     }
                     Text {
                         visible: cc.page === "wifi" && cc.networks.length === 0

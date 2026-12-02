@@ -82,6 +82,7 @@ ShellRoot {
         target: "control"
         function toggle(): void { Control.toggle(); }
         function page(name: string): void { Control.open = true; Control.page = name; }
+        function hiddenWifi(): void { Control.open = true; Control.page = "wifi"; Control.hiddenWifiRequest++; }
     }
     IpcHandler {
         target: "osd"
