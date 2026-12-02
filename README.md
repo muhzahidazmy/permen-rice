@@ -23,6 +23,8 @@ cd permen-rice
 ./install.sh
 ```
 
+The installer prints every step (`[1/7] ...`), each package (✓ installed, + to install, - unavailable), every command it runs (`$ ...`) with its output, and each file it copies or backs up.
+
 Then log out and pick the **niri** session.
 
 The installer:

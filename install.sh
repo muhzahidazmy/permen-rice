@@ -16,13 +16,20 @@ QS_VERSION="v0.3.2"
 
 DRY=0 YES=0 PACKAGES=1 SERVICES=1 GREETER=0 BUILD_MISSING=0 ICONS=0 START=0
 
-c_ok=$'\e[38;2;212;255;63m' c_info=$'\e[38;2;143;179;209m' c_warn=$'\e[38;2;255;122;45m' c_off=$'\e[0m'
-[[ -t 1 ]] || { c_ok=; c_info=; c_warn=; c_off=; }
+c_ok=$'\e[38;2;212;255;63m' c_info=$'\e[38;2;143;179;209m' c_warn=$'\e[38;2;255;122;45m' c_dim=$'\e[2m' c_off=$'\e[0m'
+[[ -t 1 ]] || { c_ok=; c_info=; c_warn=; c_dim=; c_off=; }
+STEP=0 STEPS=0
 say()  { printf '%s==>%s %s\n' "$c_info" "$c_off" "$*"; }
 ok()   { printf '%s ok%s %s\n' "$c_ok" "$c_off" "$*"; }
 warn() { printf '%s !!%s %s\n' "$c_warn" "$c_off" "$*" >&2; }
 die()  { warn "$*"; exit 1; }
-run()  { if ((DRY)); then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
+# Every command is printed before it runs, and its own output is shown.
+run()  {
+  if ((DRY)); then printf '   %s[dry-run] $ %s%s\n' "$c_dim" "$*" "$c_off"
+  else printf '   %s$ %s%s\n' "$c_dim" "$*" "$c_off"; "$@"; fi
+}
+step() { STEP=$((STEP + 1)); printf '\n%s[%d/%d]%s %s\n' "$c_ok" "$STEP" "$STEPS" "$c_off" "$*"; }
+item() { printf '   %s %s\n' "$1" "$2"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
@@ -127,12 +134,9 @@ pkgs_optional() {
 
 pkg_exists() {
   case "$DISTRO" in
-    fedora)
-      if [[ ! -s "${FEDORA_CACHE:-}" ]]; then
-        FEDORA_CACHE=$(mktemp); trap 'rm -f "$FEDORA_CACHE"' EXIT
-        dnf repoquery -q --qf '%{name}\n' 2>/dev/null | sort -u >"$FEDORA_CACHE" || true
-      fi
-      grep -qx -- "$1" "$FEDORA_CACHE" || rpm -q "$1" >/dev/null 2>&1 ;;
+    # Fedora: no slow metadata query up front; dnf skips unavailable names itself
+    # and the result is checked after installing.
+    fedora) return 0 ;;
     arch)   pacman -Si "$1" >/dev/null 2>&1 || pacman -Qi "$1" >/dev/null 2>&1 ;;
     debian|ubuntu) [[ -n "$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2}' | grep -v '(none)')" ]] ;;
   esac
@@ -150,28 +154,27 @@ prepare_repos() {
   case "$DISTRO" in
     fedora)
       # Quickshell, Ghostty (and dms-greeter) are packaged in the danklinux COPR.
-      if ! pkg_exists quickshell || ! pkg_exists ghostty; then
+      if ! pkg_installed quickshell || ! pkg_installed ghostty; then
         say "Enabling COPR avengemedia/danklinux (Quickshell, Ghostty)"
-        ROOT_REASON="enabling COPR" root dnf -y install 'dnf-command(copr)' >/dev/null
+        ROOT_REASON="enabling COPR" root dnf -y install 'dnf-command(copr)'
         ROOT_REASON="enabling COPR" root dnf -y copr enable avengemedia/danklinux
-        : >"${FEDORA_CACHE:-/dev/null}"   # re-read the package list with the new repo
       fi
-      if ! pkg_exists starship; then
+      if ! pkg_installed starship; then
         say "Enabling COPR atim/starship (prompt)"
         ROOT_REASON="enabling COPR" root dnf -y copr enable atim/starship || warn "starship COPR unavailable; prompt stays default."
-        : >"${FEDORA_CACHE:-/dev/null}"
       fi ;;
     arch)
       for helper in paru yay; do have "$helper" && { AUR_HELPER=$helper; break; }; done
-      ROOT_REASON="syncing pacman" root pacman -Sy --noconfirm >/dev/null ;;
+      ROOT_REASON="syncing pacman" root pacman -Sy --noconfirm ;;
     debian|ubuntu)
-      ROOT_REASON="updating apt" root apt-get update -qq ;;
+      ROOT_REASON="updating apt" root apt-get update ;;
   esac
 }
 
 install_packages() {
-  local -a want=() missing=() missing_required=() aur=()
+  local -a want=() want_required=() missing=() missing_required=() aur=()
   local spec name pick required
+  say "Checking packages"
   for required in 1 0; do
     local list
     if ((required)); then list=$(pkgs_required); else list=$(pkgs_optional); fi
@@ -182,11 +185,11 @@ install_packages() {
         if pkg_installed "$name"; then pick="-"; break; fi
         if pkg_exists "$name"; then pick=$name; break; fi
       done
-      if [[ "$pick" == "-" ]]; then continue
-      elif [[ -n "$pick" ]]; then want+=("$pick")
-      elif [[ "$DISTRO" == arch && -n "$AUR_HELPER" ]]; then aur+=("${names[0]}")
-      elif ((required)); then missing_required+=("${names[0]}")
-      else missing+=("${names[0]}")
+      if [[ "$pick" == "-" ]]; then item "${c_ok}✓${c_off}" "$name ${c_dim}(installed)${c_off}"
+      elif [[ -n "$pick" ]]; then want+=("$pick"); ((required)) && want_required+=("$pick"); item "${c_info}+${c_off}" "$pick ${c_dim}(will install)${c_off}"
+      elif [[ "$DISTRO" == arch && -n "$AUR_HELPER" ]]; then aur+=("${names[0]}"); item "${c_info}+${c_off}" "${names[0]} ${c_dim}(AUR)${c_off}"
+      elif ((required)); then missing_required+=("${names[0]}"); item "${c_warn}✗${c_off}" "${names[0]} ${c_warn}(required, not found)${c_off}"
+      else missing+=("${names[0]}"); item "${c_dim}-${c_off}" "${names[0]} ${c_dim}(not available, skipped)${c_off}"
       fi
     done
   done
@@ -194,7 +197,10 @@ install_packages() {
   if ((${#want[@]})); then
     say "Installing ${#want[@]} packages: ${want[*]}"
     case "$DISTRO" in
-      fedora) ROOT_REASON="installing packages" root dnf -y install "${want[@]}" ;;
+      fedora)
+        local skip="--setopt=strict=0"
+        dnf --version 2>/dev/null | grep -q dnf5 && skip="--skip-unavailable"
+        ROOT_REASON="installing packages" root dnf -y install "$skip" "${want[@]}" ;;
       arch)   ROOT_REASON="installing packages" root pacman -S --needed --noconfirm "${want[@]}" ;;
       debian|ubuntu) ROOT_REASON="installing packages" root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${want[@]}" ;;
     esac
@@ -204,6 +210,13 @@ install_packages() {
   if ((${#aur[@]})); then
     say "From the AUR via $AUR_HELPER: ${aur[*]}"
     run "$AUR_HELPER" -S --needed --noconfirm "${aur[@]}" || warn "some AUR packages failed: ${aur[*]}"
+  fi
+  # What did not get installed after all (names the repos do not have).
+  if ((!DRY)); then
+    for name in "${want[@]}"; do
+      pkg_installed "$name" && continue
+      if [[ " ${want_required[*]} " == *" $name "* ]]; then missing_required+=("$name"); else missing+=("$name"); fi
+    done
   fi
   ((${#missing[@]})) && warn "not available here (optional, skipped): ${missing[*]}"
 
@@ -248,13 +261,13 @@ build_quickshell() {
 backup_path() {
   local target="$HOME/$1"
   [[ -e "$target" || -L "$target" ]] || return 0
-  run mkdir -p "$BACKUP/$(dirname "$1")"
-  run mv "$target" "$BACKUP/$1"
+  item "${c_warn}↺${c_off}" "backup ~/$1 → ${BACKUP/#$HOME/\~}/$1"
+  mkdir_q "$BACKUP/$(dirname "$1")"
+  ((DRY)) || mv "$target" "$BACKUP/$1"
   BACKED_UP=1
 }
 
 install_files() {
-  say "Copying configs into $HOME"
   BACKED_UP=0
   local top
   # Replace each top-level item of home/ that Permen owns as a whole
@@ -263,8 +276,11 @@ install_files() {
     top=${top#"$REPO/home/"}
     if [[ -d "$REPO/home/$top" ]] && [[ "$top" == .config/quickshell/* || "$top" == .local/share/z4u10-host-notch || "$top" == .local/share/fonts/permen ]]; then
       if [[ -e "$HOME/$top" ]] && ! diff -rq "$REPO/home/$top" "$HOME/$top" >/dev/null 2>&1; then backup_path "$top"; fi
-      run mkdir -p "$HOME/$(dirname "$top")"
-      run rsync -a --delete "$REPO/home/$top/" "$HOME/$top/"
+      mkdir_q "$HOME/$(dirname "$top")"
+      item "${c_info}→${c_off}" "~/$top/ ${c_dim}($(find "$REPO/home/$top" \( -type f -o -type l \) | wc -l) files)${c_off}"
+      if ((DRY)); then :; else
+        rsync -a --delete --out-format="     ${c_dim}%o %n${c_off}" "$REPO/home/$top/" "$HOME/$top/" | awk -v max=12 'NR<=max {print} END {if (NR>max) printf "     ... +%d more\n", NR-max; if (NR==0) print "     (no changes)"}'
+      fi
     fi
   done < <(find "$REPO/home/.config/quickshell" "$REPO/home/.local/share" -mindepth 1 -maxdepth 2 -type d -print0 \
            | grep -zE '/(quickshell/[^/]+|share/z4u10-host-notch|fonts/permen)$')
@@ -274,14 +290,17 @@ install_files() {
     case "$rel" in .config/quickshell/*|.local/share/z4u10-host-notch/*|.local/share/fonts/permen/*) continue ;; esac
     if [[ -e "$HOME/$rel" ]] && cmp -s "$file" "$HOME/$rel"; then continue; fi
     backup_path "$rel"
-    run mkdir -p "$HOME/$(dirname "$rel")"
-    run cp -a "$file" "$HOME/$rel"
+    mkdir_q "$HOME/$(dirname "$rel")"
+    item "${c_info}+${c_off}" "~/$rel"
+    ((DRY)) || cp -a "$file" "$HOME/$rel"
   done < <(find "$REPO/home" -type f -print0)
 
-  run chmod +x "$HOME/.local/bin/z4u10-host-notch" 2>/dev/null || true
+  ((DRY)) || chmod +x "$HOME/.local/bin/z4u10-host-notch" 2>/dev/null || true
   ((BACKED_UP)) && ok "previous files saved in $BACKUP"
   ok "configs copied"
 }
+
+mkdir_q() { ((DRY)) || mkdir -p "$1"; }
 
 replace_in() { # file sed-expression
   [[ -f "$1" ]] || return 0
@@ -289,7 +308,6 @@ replace_in() { # file sed-expression
 }
 
 adapt_to_system() {
-  say "Adapting to this system"
   # Terminal: Ghostty is the default; fall back to what is installed.
   TERMINAL_APP=ghostty
   if ! have ghostty; then
@@ -364,9 +382,10 @@ setup_niri() {
     ((added)) && say "Added Permen includes to the end of your niri config"
   fi
   if ((!DRY)) && have niri; then
-    if niri validate -c "$cfg" >/dev/null 2>&1; then ok "niri config is valid"
+    printf '   %s$ niri validate -c %s%s\n' "$c_dim" "$cfg" "$c_off"
+    if NO_COLOR=1 niri validate -c "$cfg" >/dev/null 2>&1; then ok "niri config is valid"
     else
-      warn "niri rejects the config:"; niri validate -c "$cfg" 2>&1 | tail -5 >&2
+      warn "niri rejects the config:"; NO_COLOR=1 niri validate -c "$cfg" 2>&1 | tail -5 | sed 's/^/     /' >&2
       warn "Your previous config is in $BACKUP — fix duplicates (often keybinds) or restore it."
     fi
   fi
@@ -405,7 +424,7 @@ X-GNOME-Autostart-enabled=true
 EOF
   fi
   run mkdir -p "$HOME/Pictures/Screenshots" "$HOME/Pictures/Recordings"
-  have fc-cache && run fc-cache -f "$HOME/.local/share/fonts" >/dev/null
+  have fc-cache && run fc-cache -f "$HOME/.local/share/fonts"
   if [[ ! -f "$HOME/.face" ]]; then
     say "Tip: save a square photo as ~/.face to show it on the lock screen."
   fi
@@ -462,7 +481,7 @@ install_greeter() {
     fi
   else
     printf '[terminal]\nvt = 1\n\n[default_session]\ncommand = "dms-greeter --command niri --shell-dir %s"\nuser = "greeter"\n' "$dest" \
-      | $SUDO tee "$cfg" >/dev/null
+      | $SUDO tee "$cfg"
   fi
   root systemctl enable greetd.service
   ok "login screen installed; it shows after the next reboot (previous config: $cfg.permen-backup-$STAMP)"
@@ -486,18 +505,19 @@ main() {
   confirm "Continue?" || die "cancelled."
 
   MISSING_CORE=0
+  STEPS=$((4 + PACKAGES * 2 + ICONS + SERVICES + GREETER))
   if ((PACKAGES)); then
-    prepare_repos
-    install_packages
+    step "Package repositories"; prepare_repos
+    step "Packages"; install_packages
   fi
   have rsync || die "rsync is required (install it and re-run)."
-  ((ICONS)) && install_icons
-  install_files
-  adapt_to_system
-  setup_niri
-  setup_shell_bits
-  ((SERVICES)) && setup_services
-  ((GREETER)) && install_greeter
+  if ((ICONS)); then step "Icon theme"; install_icons; fi
+  step "Copying configs"; install_files
+  step "Adapting to this system"; adapt_to_system
+  step "niri config"; setup_niri
+  step "Shell, terminal, autostart and fonts"; setup_shell_bits
+  if ((SERVICES)); then step "User services"; setup_services; fi
+  if ((GREETER)); then step "Login screen"; install_greeter; fi
 
   echo
   if ((MISSING_CORE)); then
