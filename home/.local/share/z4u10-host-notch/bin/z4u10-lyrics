@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Bounded local-LRC / LRCLIB lookup. Reads one track as JSON from stdin."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import tempfile
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from email.utils import parsedate_to_datetime
+
+MAX_BYTES = 2 * 1024 * 1024
+MAX_LINES = 5000
+STAMP = re.compile(r'\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]')
+OFFSET = re.compile(r'\[offset:([+-]?\d+)\]', re.I)
+VIDEO_LABEL = r'(?:official(?:\s+(?:music|fans\s+compilation))?\s+(?:video|audio)|outtake\s+version\s+music\s+video|official|lyrics?|lyric\s+video)'
+WORD_STAMP = re.compile(r'<\d{1,3}:[0-5]\d(?:\.\d{1,3})?>')
+
+
+def clean(text):
+    return ''.join(c for c in str(text) if c.isprintable() or c in '\n\t').strip()
+
+
+def normalized(text):
+    return ' '.join(unicodedata.normalize('NFKC', str(text)).casefold().split())
+
+
+def match_key(text):
+    # Ignore typography, not recording qualifiers such as Live, Remix or Cover.
+    return ''.join(c for c in normalized(text).replace('&', 'and') if c.isalnum())
+
+
+def parse_lrc(text):
+    offsets = OFFSET.findall(text)
+    offset = int(offsets[-1]) / 1000 if offsets else 0
+    timeline = {}
+    for line in text.splitlines()[:MAX_LINES]:
+        stamps = list(STAMP.finditer(line))
+        if not stamps:
+            continue
+        words = clean(WORD_STAMP.sub('', line[stamps[-1].end():]))
+        for stamp in stamps:
+            minute, second, fraction = stamp.groups()
+            when = max(0, round(int(minute) * 60 + int(second) + (int(fraction) / 10**len(fraction) if fraction else 0) + offset, 3))
+            texts = timeline.setdefault(when, [])
+            if words and words not in texts:
+                texts.append(words)
+    return [dict(time=when, text='\n'.join(words)) for when, words in sorted(timeline.items())][:MAX_LINES]
+
+
+def track_request(value):
+    if not isinstance(value, dict):
+        raise ValueError('Expected a track object')
+    result = {}
+    for field in ('title', 'artist', 'album', 'url'):
+        text = value.get(field, '')
+        if not isinstance(text, str) or len(text) > (4096 if field == 'url' else 512):
+            raise ValueError('Invalid track metadata')
+        result[field] = clean(text)
+    duration = value.get('duration', 0)
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or not 0 <= duration <= 86400:
+        raise ValueError('Invalid track duration')
+    result['duration'] = round(duration, 3)
+    return result
+
+
+def youtube_signature(track):
+    """Remove only redundant, evidenced YouTube title decoration."""
+    try:
+        url = urllib.parse.urlsplit(track['url'])
+    except ValueError:
+        return track
+    if url.scheme not in ('http','https') or (url.hostname or '').lower() not in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be'):
+        return track
+    artist = re.sub(r'\s+-\s+Topic$', '', track['artist'], flags=re.I).strip()
+    if not artist:
+        return track
+    title = track['title']
+    decoration = re.compile(r'\s*[\[(]' + VIDEO_LABEL + r'[\])]\s*$', re.I)
+    for _ in range(3):
+        title = decoration.sub('', title).strip()
+        separators = list(re.finditer(r'\s+[-–—]\s+', title))
+        if separators and normalized(title[:separators[0].start()]) == normalized(artist):
+            title = title[separators[0].end():].strip()
+        elif separators and normalized(title[separators[-1].end():]) == normalized(artist):
+            title = title[:separators[-1].start()].strip()
+    return track | dict(title=title or track['title'],artist=artist)
+
+
+def youtube_candidates(track):
+    base = youtube_signature(track)
+    try:
+        url = urllib.parse.urlsplit(track['url'])
+    except ValueError:
+        return [base]
+    if url.scheme not in ('http','https') or (url.hostname or '').lower() not in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be'):
+        return [base]
+
+    def query_text(text):
+        # Remove video labels even when a featured credit follows the label.
+        text = re.sub(r'\s*[\[(]' + VIDEO_LABEL + r'[\])]\s*', ' ', text, flags=re.I).strip()
+        text = re.sub(r'\s*\((?:ft\.?|feat\.?|featuring)\s+[^()]+\)\s*$', '', text, flags=re.I).strip()
+        # Preserve versions such as a trailing (Live), rather than swallowing them.
+        text = re.sub(r'\s+(?:ft\.?|feat\.?|featuring)\s+[^()\[\]]+$', '', text, flags=re.I).strip()
+        return text
+
+    base = base | dict(title=query_text(base['title']))
+    title = query_text(track['title'])
+    separators = list(re.finditer(r'\s+[-–—]\s+', title))
+    if not separators:
+        return [base]
+    first, last = separators[0], separators[-1]
+    prefix, suffix = query_text(title[:first.start()]), query_text(title[last.end():])
+    if base['artist'] and normalized(base['artist']) in (normalized(prefix), normalized(suffix)):
+        return [base]
+    # A YouTube artist field can actually be an uploader/channel. These are only
+    # candidates: select_record still requires exact catalog artist/title matches.
+    inferred = [
+        base | dict(artist=prefix, title=query_text(title[first.end():]), album=''),
+        base | dict(artist=suffix, title=query_text(title[:last.start()]), album=''),
+        base,
+    ]
+    candidates = []
+    seen = set()
+    for candidate in inferred:
+        signature = (normalized(candidate['title']),normalized(candidate['artist']))
+        if all(signature) and signature not in seen:
+            seen.add(signature)
+            candidates.append(candidate)
+    return candidates or [base]
+
+
+def result_for(record, source):
+    if not isinstance(record, dict):
+        return None
+    if record.get('instrumental') is True:
+        return dict(status='instrumental', source=source, lines=[], plain='', synced=False)
+    lrc, plain = record.get('syncedLyrics') or '', record.get('plainLyrics') or ''
+    if not isinstance(lrc, str) or not isinstance(plain, str) or len(lrc) + len(plain) > MAX_BYTES:
+        return None
+    lines = parse_lrc(lrc)
+    plain = clean(plain) or '\n'.join(line['text'] for line in lines if line['text'])
+    if not plain:
+        return None
+    return dict(status='ready', source=source, synced=bool(lines), lines=lines, plain=plain)
+
+
+def local_lyrics(track):
+    url = urllib.parse.urlsplit(track['url'])
+    if url.scheme != 'file' or url.netloc not in ('', 'localhost') or not url.path.startswith('/'):
+        return None
+    try:
+        path = Path(urllib.parse.unquote(url.path)).with_suffix('.lrc')
+        if path.stat().st_size > MAX_BYTES:
+            return None
+        with path.open('rb') as handle:
+            data = handle.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            return None
+        text = data.decode('utf-8-sig', errors='replace')
+        lines = parse_lrc(text)
+        return result_for(dict(syncedLyrics=text if lines else '', plainLyrics='' if lines else '\n'.join(line for line in text.splitlines() if not re.fullmatch(r'\[[A-Za-z]+:.*\]\s*', line))), 'Local LRC')
+    except (OSError, ValueError):
+        return None
+
+
+class Cache:
+    def __init__(self):
+        self.path = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'z4u10' / 'lyrics'
+        try:
+            self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            self.path = None
+
+    def read(self, name):
+        if self.path:
+            try:
+                with (self.path / name).open('rb') as handle:
+                    data = handle.read(MAX_BYTES + 1)
+                if len(data) <= MAX_BYTES:
+                    value = json.loads(data)
+                    expires = value.get('expires', 0) if isinstance(value, dict) else 0
+                    if isinstance(expires, (int,float)) and not isinstance(expires,bool) and math.isfinite(expires) and expires > time.time():
+                        return value.get('value')
+            except (OSError, ValueError, TypeError):
+                pass
+        return None
+
+    def write(self, name, value, ttl):
+        if not self.path:
+            return
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=self.path, delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(dict(expires=time.time() + ttl, value=value), handle, ensure_ascii=False)
+            temporary.replace(self.path / name)
+            # Keep a bounded cache. Never delete files outside this component's directory.
+            files = sorted(self.path.glob('track-*.json'), key=lambda p:p.stat().st_mtime, reverse=True)
+            for path in files[100:]:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        finally:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+
+
+class ProviderError(Exception):
+    def __init__(self, code, retry_after=60):
+        self.code = code
+        self.retry_after = retry_after
+
+
+def retry_seconds(value):
+    try:
+        seconds = int(value)
+    except (ValueError, TypeError):
+        try:
+            seconds = math.ceil(parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError):
+            seconds = 60
+    return max(1, min(86400, seconds))
+
+
+def fetch_json(endpoint, parameters):
+    url = 'https://lrclib.net/api/' + endpoint + '?' + urllib.parse.urlencode(parameters)
+    request = urllib.request.Request(url, headers={'User-Agent':'z4u10-lyrics/1.0', 'Accept':'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=4) as response:
+            content = response.read(MAX_BYTES + 1)
+        if len(content) > MAX_BYTES:
+            raise ProviderError(502)
+        return json.loads(content)
+    except urllib.error.HTTPError as error:
+        raise ProviderError(error.code, retry_seconds(error.headers.get('Retry-After'))) from error
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+        raise ProviderError(0) from error
+
+
+def select_record(records, track):
+    if not isinstance(records, list):
+        return None
+    matches = []
+    for record in records[:100]:
+        if not isinstance(record, dict) or match_key(record.get('trackName', '')) != match_key(track['title']) or match_key(record.get('artistName', '')) != match_key(track['artist']):
+            continue
+        duration = record.get('duration')
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not math.isfinite(duration):
+            continue
+        delta = abs(duration - track['duration']) if track['duration'] else 0
+        if not result_for(record, 'LRCLIB') or (record.get('instrumental') and track['duration'] and delta > 2):
+            continue
+        album_match = bool(track['album']) and normalized(record.get('albumName', '')) == normalized(track['album'])
+        matches.append((bool(track['duration'] and delta > 2), not album_match, not bool(record.get('syncedLyrics')), delta, record))
+    if not matches:
+        return None
+    matches.sort(key=lambda item:item[:4])
+    chosen = dict(matches[0][4])
+    if matches[0][0]:
+        # Music videos can contain intros/outros; keep words without a false timeline.
+        chosen['plainLyrics'] = chosen.get('plainLyrics') or '\n'.join(line['text'] for line in parse_lrc(chosen.get('syncedLyrics') or ''))
+        chosen['syncedLyrics'] = None
+    # Tiny duration rounding differences are harmless only when every candidate
+    # has the exact same timed text. Different versions/timelines stay unsynced.
+    durations = {item[4]['duration'] for item in matches}
+    if not track['duration'] and (not track['album'] or matches[0][1]) and len(durations) > 1:
+        timeline = parse_lrc(chosen.get('syncedLyrics') or '')
+        same_timing = bool(timeline) and max(durations)-min(durations) <= 2 and all(parse_lrc(item[4].get('syncedLyrics') or '') == timeline for item in matches)
+        if not same_timing:
+            chosen['plainLyrics'] = chosen.get('plainLyrics') or '\n'.join(line['text'] for line in timeline)
+            chosen['syncedLyrics'] = None
+    return chosen
+
+
+def valid_cached_result(value):
+    if not isinstance(value,dict) or value.get('status') not in ('ready','not_found','instrumental'):
+        return False
+    rows=value.get('lines')
+    if not isinstance(rows,list) or len(rows)>MAX_LINES or not isinstance(value.get('plain'),str):
+        return False
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get('text'),str):
+            return False
+        when=row.get('time')
+        if not isinstance(when,(int,float)) or isinstance(when,bool) or not math.isfinite(when) or when<0:
+            return False
+    return True
+
+
+def lookup(value, cache=None, fetch=None):
+    track = track_request(value)
+    local = local_lyrics(track)
+    if local:
+        return local
+    candidates = youtube_candidates(track)
+    candidates = [candidate for candidate in candidates if candidate['title'] and candidate['artist']]
+    if not candidates:
+        return dict(status='no_metadata', message='The player needs to provide a title and artist.', lines=[], plain='')
+    cache = cache or Cache()
+    fetch = fetch or fetch_json
+    signature = dict(matcher=4,candidates=[{key:candidate[key] for key in ('title','artist','album','duration')} for candidate in candidates])
+    name = 'track-' + hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest() + '.json'
+    cached = cache.read(name)
+    if valid_cached_result(cached):
+        return cached
+    cooldown = cache.read('rate-limit.json')
+    if isinstance(cooldown, dict):
+        return dict(status='rate_limited', message='Lyrics service is busy. Try again later.', retryAfter=max(1, math.ceil(cooldown.get('until', time.time()) - time.time())), lines=[], plain='')
+    try:
+        result = None
+        for index, candidate in enumerate(candidates):
+            if index:
+                time.sleep(.25)
+            record = None
+            if len(candidates) == 1 and 0 < candidate['duration'] <= 3600:
+                try:
+                    record = fetch('get', dict(track_name=candidate['title'], artist_name=candidate['artist'], album_name=candidate['album'], duration=candidate['duration']))
+                except ProviderError as error:
+                    if error.code != 404:
+                        raise
+                    time.sleep(.25)
+            if not result_for(record, 'LRCLIB'):
+                records = fetch('search', dict(track_name=candidate['title'], artist_name=candidate['artist']))
+                record = select_record(records, candidate)
+            result = result_for(record, 'LRCLIB')
+            if not result and len(candidates) == 1:
+                time.sleep(.25)
+                records = fetch('search', dict(q=candidate['artist']+' '+candidate['title']))
+                result = result_for(select_record(records, candidate), 'LRCLIB')
+            if result:
+                break
+        result = result or dict(status='not_found', message='No lyrics found for this recording.', lines=[], plain='')
+        cache.write(name, result, 7 * 86400 if result['status'] in ('ready','instrumental') else 6 * 3600)
+        return result
+    except ProviderError as error:
+        if error.code == 429:
+            cache.write('rate-limit.json', dict(until=time.time() + error.retry_after), error.retry_after)
+            return dict(status='rate_limited', message='Lyrics service is busy. Try again later.', retryAfter=error.retry_after, lines=[], plain='')
+        return dict(status='offline', message='Could not reach the lyrics service. Local LRC files still work.', lines=[], plain='')
+
+
+def main():
+    os.umask(0o077)
+    try:
+        data = sys.stdin.buffer.read(16385)
+        if len(data) > 16384:
+            raise ValueError('Track request too large')
+        result = lookup(json.loads(data))
+    except (ValueError, TypeError, OSError) as error:
+        result = dict(status='error', message='Could not load lyrics for this track.', lines=[], plain='')
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

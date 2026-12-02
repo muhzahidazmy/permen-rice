@@ -1,0 +1,69 @@
+// Permen rice — compositor layer.
+// Included last in config.kdl so it overrides dms/*.kdl and older blocks.
+// Palette (Bengkel): steel #2E4A62, ink #0E1620, acid #D4FF3F, orange #FF7A2D, bone #EEF0EC.
+
+layout {
+    gaps 20
+    background-color "#2E4A62"
+
+    // Borderless windows, including the focused window.
+    border {
+        off
+    }
+    focus-ring {
+        off
+    }
+
+    // Hard "sticker" shadow: no blur, straight down.
+    shadow {
+        on
+        softness 0
+        spread 0
+        offset x=0 y=7
+        color "#0E1620"
+        inactive-color "#0E1620"
+        draw-behind-window false
+    }
+}
+
+window-rule {
+    geometry-corner-radius 22
+    clip-to-geometry true
+    draw-border-with-background false
+}
+
+overview {
+    backdrop-color "#1B2B3A"
+}
+
+animations {
+    // Tactile: things pop in with a little overshoot and leave quickly.
+    workspace-switch {
+        spring damping-ratio=0.78 stiffness=620 epsilon=0.0001
+    }
+    window-open {
+        duration-ms 260
+        curve "cubic-bezier" 0.34 1.56 0.64 1
+    }
+    window-close {
+        duration-ms 150
+        curve "cubic-bezier" 0.7 0 0.84 0
+    }
+    window-movement {
+        spring damping-ratio=0.72 stiffness=520 epsilon=0.0001
+    }
+    window-resize {
+        spring damping-ratio=0.8 stiffness=560 epsilon=0.0001
+    }
+    horizontal-view-movement {
+        spring damping-ratio=0.82 stiffness=600 epsilon=0.0001
+    }
+    overview-open-close {
+        spring damping-ratio=0.8 stiffness=700 epsilon=0.0001
+    }
+    config-notification-open-close {
+        spring damping-ratio=0.6 stiffness=900 epsilon=0.001
+    }
+}
+
+// Clipboard history is owned by the Permen shell and kept only in session RAM.

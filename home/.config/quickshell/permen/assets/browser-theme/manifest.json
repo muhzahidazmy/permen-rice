@@ -1,0 +1,24 @@
+{
+  "manifest_version": 2,
+  "version": "1.0.0",
+  "name": "Permen Ink",
+  "description": "Static local theme matching the Permen ink, cream and accent palette.",
+  "theme": {
+    "colors": {
+      "frame": "#0E1620",
+      "tab_background_text": "#EEF0EC",
+      "toolbar": "#1B2B3A",
+      "toolbar_text": "#EEF0EC",
+      "bookmark_text": "#EEF0EC",
+      "toolbar_field": "#0A1118",
+      "toolbar_field_text": "#EEF0EC",
+      "toolbar_field_border": "#8FB3D1",
+      "button_background_hover": "#24384B",
+      "button_background_active": "#8FB3D1",
+      "popup": "#1B2B3A",
+      "popup_text": "#EEF0EC",
+      "popup_border": "#8FB3D1",
+      "tab_line": "#8FB3D1"
+    }
+  }
+}

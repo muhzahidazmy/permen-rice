@@ -1,0 +1,11 @@
+{
+  "title": "Permen Playground",
+  "created": "2026-12-01",
+  "type": "original-programmatic-artwork",
+  "generator": "~/.config/quickshell/permen/scripts/generate-wallpaper.py",
+  "dimensions": [3840, 2160],
+  "palette": ["#8FB3D1", "#0E1620", "#D4FF3F", "#FF7A2D", "#EEF0EC"],
+  "font": "Gabarito, installed locally",
+  "external_images": false,
+  "network_required": false
+}

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Local notch shelf, reminders and focus timer. No file copies or cloud account."""
+import fcntl
+import json
+import math
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from urllib.parse import unquote, urlsplit
+
+
+def state_dir():
+    return Path(os.environ.get('XDG_STATE_HOME', Path.home()/'.local/state'))/'z4u10/notch'
+
+
+def local_path(url):
+    if not isinstance(url, str) or len(url) > 8192:
+        raise ValueError('Choose a local file or folder.')
+    parsed = urlsplit(url)
+    if parsed.scheme != 'file' or parsed.netloc not in ('', 'localhost') or parsed.query or parsed.fragment:
+        raise ValueError('Only local files and folders can be added.')
+    path = Path(unquote(parsed.path))
+    if not path.is_absolute() or not path.exists() or not (path.is_file() or path.is_dir()):
+        raise ValueError('File or folder is no longer available.')
+    return path.absolute()
+
+
+def notify(title, body):
+    try:
+        subprocess.run(['notify-send', '--app-name=Notch', title, body], timeout=2, capture_output=True)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def evolve(state, data, now):
+    """Mutate under a file lock; return events only on the first expiry."""
+    action = data.get('action', 'snapshot')
+    events = []
+    shelf = state.setdefault('shelf', [])
+    reminders = state.setdefault('reminders', [])
+    timer = state.setdefault('timer', {})
+    if timer.get('running') and timer['deadline'] <= now:
+        timer.update(remaining=0, running=False, done=True)
+        events.append(('Focus complete', 'Time for a break.'))
+    if action == 'shelf-add':
+        urls = data.get('urls', [])
+        if not isinstance(urls, list) or not 1 <= len(urls) <= 24:
+            raise ValueError('Add between 1 and 24 local files.')
+        paths = [local_path(url) for url in urls]  # Validate the entire batch first.
+        for path in paths:
+            url = path.as_uri()
+            if not any(item['url'] == url for item in shelf):
+                if len(shelf) >= 24:
+                    raise ValueError('Shelf is full. Remove an item first.')
+                shelf.append(dict(id=uuid.uuid4().hex, url=url, name=path.name, folder=path.is_dir()))
+    elif action == 'shelf-remove':
+        state['shelf'] = [item for item in shelf if item['id'] != data.get('id')]
+    elif action in ('shelf-reveal', 'shelf-copy'):
+        item = next((item for item in shelf if item['id'] == data.get('id')), None)
+        if item is None:
+            raise ValueError('Shelf item was removed.')
+        path = local_path(item['url'])
+        if action == 'shelf-reveal':
+            command = ['thunar', '--select', str(path)] if shutil.which('thunar') else ['nautilus', '--select', str(path)] if shutil.which('nautilus') else ['xdg-open', str(path if path.is_dir() else path.parent)]
+            subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(['wl-copy', '--type', 'text/uri-list'], input=path.as_uri()+'\r\n', text=True, check=True, timeout=3)
+    elif action == 'reminder-add':
+        title, at = data.get('title', ''), data.get('at')
+        if not isinstance(title, str) or not title.strip() or len(title) > 100 or any(ord(c) < 32 for c in title):
+            raise ValueError('Enter a reminder title, up to 100 characters.')
+        if type(at) not in (int, float) or not math.isfinite(at) or not now < at <= now+366*86400:
+            raise ValueError('Choose a future time within one year.')
+        if len(reminders) >= 100:
+            raise ValueError('Remove an old reminder first (limit 100).')
+        reminders.append(dict(id=uuid.uuid4().hex, title=title.strip(), at=at, fired=False))
+    elif action == 'reminder-remove':
+        state['reminders'] = reminders = [item for item in reminders if item['id'] != data.get('id')]
+    elif action == 'timer-start':
+        minutes = data.get('minutes', 25)
+        if type(minutes) not in (int, float) or not math.isfinite(minutes) or not 1 <= minutes <= 120:
+            raise ValueError('Focus duration must be 1–120 minutes.')
+        timer.clear()
+        timer.update(deadline=now+round(minutes*60), remaining=round(minutes*60), running=True, done=False)
+    elif action == 'timer-pause' and timer.get('running'):
+        timer.update(remaining=max(0, timer['deadline']-now), running=False)
+    elif action == 'timer-resume' and timer.get('remaining', 0) > 0:
+        timer.update(deadline=now+timer['remaining'], running=True, done=False)
+    elif action == 'timer-reset':
+        timer.clear()
+    elif action not in ('snapshot', 'timer-pause', 'timer-resume'):
+        raise ValueError('Unknown notch action.')
+    for reminder in reminders:
+        if not reminder.get('fired') and reminder['at'] <= now:
+            reminder['fired'] = True
+            events.append(('Reminder', reminder['title']))
+    return events
+
+
+def transact(data):
+    directory = state_dir()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+    with (directory/'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = directory/'state.json'
+        try:
+            state = json.loads(path.read_text())
+            if not isinstance(state, dict) or not isinstance(state.get('shelf', []), list) or not isinstance(state.get('reminders', []), list) or not isinstance(state.get('timer', {}), dict):
+                raise ValueError('Invalid saved notch data.')
+        except FileNotFoundError:
+            state = {}
+        except (ValueError, TypeError):
+            # Preserve malformed data for recovery instead of overwriting it.
+            raise ValueError('Saved notch data could not be read; state.json was preserved.')
+        before = json.dumps(state, sort_keys=True)
+        events = evolve(state, data, time.time())
+        if not path.exists() or before != json.dumps(state, sort_keys=True):
+            handle, temporary = tempfile.mkstemp(dir=directory, prefix='.state-')
+            try:
+                with os.fdopen(handle, 'w') as output:
+                    json.dump(state, output)
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+        result = dict(ok=True, **state)
+        result['shelf'] = [dict(item, available=Path(unquote(urlsplit(item['url']).path)).exists()) for item in state['shelf']]
+        result['reminders'] = sorted(state['reminders'], key=lambda item: item['at'])
+    for title, body in events:
+        notify(title, body)
+    return result
+
+
+if __name__ == '__main__':
+    try:
+        raw = sys.stdin.read(32769)
+        if len(raw) > 32768:
+            raise ValueError('Notch request is too large.')
+        data = json.loads(raw) if raw.strip() else {}
+        if not isinstance(data, dict):
+            raise ValueError('Invalid notch request.')
+        print(json.dumps(transact(data)))
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(json.dumps(dict(ok=False, message=str(error)[:240])))
+        sys.exit(1)

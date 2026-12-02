@@ -1,0 +1,141 @@
+// Permen keybinds: copied from macshell-niri/niri-binds.kdl (original untouched).
+// Same key combos; MacShell IPC targets point at the Permen shell, niri built-ins, or scripts.
+binds {
+    Mod+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "permen" "ipc" "call" "launcher" "toggle"; }
+    Alt+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "permen" "ipc" "call" "launcher" "toggle"; }
+    Mod+Comma hotkey-overlay-title="Control Center" { spawn "qs" "-c" "permen" "ipc" "call" "control" "toggle"; }
+    Mod+Alt+S hotkey-overlay-title="Permen: Pengaturan" { spawn "qs" "-c" "permen" "ipc" "call" "desktop" "open" "settings"; }
+    Mod+Alt+W hotkey-overlay-title="Permen: Workspace" { spawn "qs" "-c" "permen" "ipc" "call" "desktop" "open" "workflows"; }
+    Mod+Alt+C hotkey-overlay-title="Permen: Capture" { spawn "qs" "-c" "permen" "ipc" "call" "desktop" "open" "capture"; }
+    Mod+Alt+R hotkey-overlay-title="Permen: Mulai/stop recording tanpa audio" { spawn "qs" "-c" "permen" "ipc" "call" "capture" "toggle"; }
+    Mod+F1 hotkey-overlay-title="Permen: Bantuan" { spawn "qs" "-c" "permen" "ipc" "call" "desktop" "open" "help"; }
+    Mod+N hotkey-overlay-title="Notifications" { spawn "qs" "-c" "permen" "ipc" "call" "notifs" "toggle"; }
+    Mod+V hotkey-overlay-title="Clipboard" { spawn "sh" "-c" "~/.config/quickshell/permen/scripts/clipboard.sh"; }
+    Super+X hotkey-overlay-title="Power Menu" { spawn "sh" "-c" "~/.config/quickshell/permen/scripts/power.sh"; }
+    Print hotkey-overlay-title="Screenshot: Region" { screenshot; }
+    F12 hotkey-overlay-title="Screenshot: Region" { screenshot; }
+    Ctrl+Print hotkey-overlay-title="Screenshot: Full Screen" { screenshot-screen; }
+    Ctrl+XF86Launch1 hotkey-overlay-title="Screenshot: Full Screen" { screenshot-screen; }
+    Alt+Print hotkey-overlay-title="Screenshot: Window" { screenshot-window; }
+    Alt+XF86Launch1 hotkey-overlay-title="Screenshot: Window" { screenshot-window; }
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "-l" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86AudioMicMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "sh" "-c" "~/.config/quickshell/permen/scripts/brightness.sh +5"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "sh" "-c" "~/.config/quickshell/permen/scripts/brightness.sh -5"; }
+    Ctrl+Alt+Delete hotkey-overlay-title="Task Manager" { spawn "gnome-system-monitor"; }
+    Ctrl+XF86AudioLowerVolume allow-when-locked=true { spawn "playerctl" "volume" "0.03-"; }
+    Ctrl+XF86AudioRaiseVolume allow-when-locked=true { spawn "playerctl" "volume" "0.03+"; }
+    Mod+Alt+L hotkey-overlay-title="Lock Screen" { spawn "sh" "-c" "~/.config/quickshell/permen/scripts/lock.sh"; }
+    Mod+Ctrl+Alt+L hotkey-overlay-title="Lock Screen (MacLock fallback)" { spawn-sh "f=~/.config/quickshell/MacLock/lock-via-ipc.sh; if [ -f \"$f\" ]; then sh \"$f\"; else loginctl lock-session; fi"; }
+    Mod+M hotkey-overlay-title="Task Manager" { spawn "gnome-system-monitor"; }
+    Mod+Shift+N hotkey-overlay-title="Notepad" { spawn "gnome-text-editor"; }
+    XF86AudioNext allow-when-locked=true { spawn "playerctl" "next"; }
+    XF86AudioPause allow-when-locked=true { spawn "playerctl" "play-pause"; }
+    XF86AudioPlay allow-when-locked=true { spawn "playerctl" "play-pause"; }
+    XF86AudioPrev allow-when-locked=true { spawn "playerctl" "previous"; }
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+6 { focus-workspace 6; }
+    Mod+7 { focus-workspace 7; }
+    Mod+8 { focus-workspace 8; }
+    Mod+9 { focus-workspace 9; }
+    Mod+Ctrl+Down { move-column-to-workspace-down; }
+    Mod+Ctrl+I { move-column-to-workspace-up; }
+    Mod+Ctrl+U { move-column-to-workspace-down; }
+    Mod+Ctrl+Up { move-column-to-workspace-up; }
+    Mod+Ctrl+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
+    Mod+Ctrl+WheelScrollUp cooldown-ms=150 { move-column-to-workspace-up; }
+    Mod+I { focus-workspace-up; }
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up { focus-workspace-up; }
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+    Mod+Shift+5 { move-column-to-workspace 5; }
+    Mod+Shift+6 { move-column-to-workspace 6; }
+    Mod+Shift+7 { move-column-to-workspace 7; }
+    Mod+Shift+8 { move-column-to-workspace 8; }
+    Mod+Shift+9 { move-column-to-workspace 9; }
+    Mod+Shift+I { move-workspace-up; }
+    Mod+Shift+Page_Down { move-workspace-down; }
+    Mod+Shift+Page_Up { move-workspace-up; }
+    Mod+Shift+U { move-workspace-down; }
+    Mod+U { focus-workspace-down; }
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-up; }
+    Mod+BracketLeft { consume-or-expel-window-left; }
+    Mod+BracketRight { consume-or-expel-window-right; }
+    Mod+C { center-column; }
+    Mod+Ctrl+C { center-visible-columns; }
+    Mod+Ctrl+End { move-column-to-last; }
+    Mod+Ctrl+F { expand-column-to-available-width; }
+    Mod+Ctrl+H { focus-monitor-left; }
+    Mod+Ctrl+Home { move-column-to-first; }
+    Mod+Ctrl+J { focus-monitor-down; }
+    Mod+Ctrl+K { focus-monitor-up; }
+    Mod+Ctrl+L { focus-monitor-right; }
+    Mod+Ctrl+Left { focus-monitor-left; }
+    Mod+Ctrl+R { reset-window-height; }
+    Mod+Ctrl+Right { focus-monitor-right; }
+    Mod+Ctrl+Shift+WheelScrollDown { move-column-right; }
+    Mod+Ctrl+Shift+WheelScrollUp { move-column-left; }
+    Mod+Ctrl+WheelScrollLeft { move-column-left; }
+    Mod+Ctrl+WheelScrollRight { move-column-right; }
+    Mod+Down { focus-window-down; }
+    Mod+End { focus-column-last; }
+    Mod+Equal { set-column-width "+10%"; }
+    Mod+F { maximize-column; }
+    Mod+H { focus-column-left; }
+    Mod+Home { focus-column-first; }
+    Mod+J { focus-window-down; }
+    Mod+K { focus-window-up; }
+    Mod+L { focus-column-right; }
+    Mod+Left { focus-column-left; }
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Period { expel-window-from-column; }
+    Mod+Q repeat=false { close-window; }
+    Mod+R { switch-preset-column-width; }
+    Mod+Right { focus-column-right; }
+    Mod+Shift+Ctrl+Down { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+H { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+J { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+K { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+L { move-column-to-monitor-right; }
+    Mod+Shift+Ctrl+Left { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+Right { move-column-to-monitor-right; }
+    Mod+Shift+Ctrl+Up { move-column-to-monitor-up; }
+    Mod+Shift+Down { move-window-down; }
+    Mod+Shift+Equal { set-window-height "+10%"; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+Shift+H { move-column-left; }
+    Mod+Shift+J { move-window-down; }
+    Mod+Shift+K { move-window-up; }
+    Mod+Shift+L { move-column-right; }
+    Mod+Shift+Left { move-column-left; }
+    Mod+Shift+Minus { set-window-height "-10%"; }
+    Mod+Shift+R { switch-preset-window-height; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+Shift+T { toggle-window-floating; }
+    Mod+Shift+Up { move-window-up; }
+    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+    Mod+Shift+WheelScrollDown { focus-column-right; }
+    Mod+Shift+WheelScrollUp { focus-column-left; }
+    Mod+Up { focus-window-up; }
+    Mod+W { toggle-column-tabbed-display; }
+    Mod+WheelScrollLeft { focus-column-left; }
+    Mod+WheelScrollRight { focus-column-right; }
+    Mod+Shift+P { power-off-monitors; }
+    Mod+Shift+E { quit; }
+    Mod+Shift+S hotkey-overlay-title="Toggle Sticky Window" { spawn "niri-float-sticky" "-ipc" "toggle_sticky"; }
+    Mod+T hotkey-overlay-title="Open Ghostty" { spawn "ghostty"; }
+    Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+    Mod+O repeat=false { toggle-overview; }
+    Mod+Shift+Slash { show-hotkey-overlay; }
+    Mod+Tab repeat=false { toggle-overview; }
+}

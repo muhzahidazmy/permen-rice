@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Route notch actions to the active desktop shell, or a native host app."""
+import os,shutil,subprocess,sys
+from pathlib import Path
+
+def active_macshell():
+    try:
+        result=subprocess.run(['systemctl','--user','show','macshell-niri.service','--property=MainPID','--value'],capture_output=True,text=True,timeout=2)
+        pid=int(result.stdout.strip())
+        if pid<=0:return None
+        argv=Path(f'/proc/{pid}/cmdline').read_bytes().decode().split('\0')
+        source=Path(argv[argv.index('-p')+1])
+        return source if (source/'MacBar.qml').is_file() else None
+    except (ValueError,OSError,subprocess.SubprocessError,IndexError):return None
+
+def dms_active():
+    return bool(shutil.which('dms')) and subprocess.run(['systemctl','--user','is-active','--quiet','dms.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+
+def permen_active():
+    return subprocess.run(['systemctl','--user','is-active','--quiet','permen-shell.service'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+
+# Apps must not live inside the notch service's cgroup (a restart would kill them):
+# hand them to niri, which gives each spawn its own systemd scope.
+GUI_APPS=('ghostty','kitty','foot','alacritty','kgx','konsole','gnome-terminal','nm-connection-editor','pavucontrol','gnome-control-center')
+
+def command(action,section=''):
+    if action=='terminal':
+        for app in ('ghostty','kitty','foot','alacritty','kgx','konsole','gnome-terminal'):
+            if shutil.which(app):return [app]
+    if permen_active() and action in ('notifications','control','settings'):
+        ipc=['qs','-c','permen','ipc','call']
+        if action=='notifications':return ipc+['notifs','toggle']
+        if action=='control':return ipc+['control','page',{'audio':'audio','network':'wifi'}.get(section,'main')]
+        return ipc+['desktop','open','settings']
+    source=active_macshell()
+    if source:
+        ipc=['qs','-p',str(source),'ipc','call']
+        if action=='notifications':return ipc+['notifications','open']
+        if action=='control':return ipc+['controlcenter','open']
+        if action=='settings':return ipc+['settings','pane',{'audio':'sound','power':'battery','network':'wifi','displays':'displays'}.get(section,'general')]
+        if action=='dnd-get':return ipc+['notifications','getDnd']
+        if action in ('dnd-on','dnd-off'):return ipc+['notifications','setDnd','true' if action=='dnd-on' else 'false']
+    if dms_active():
+        ipc=['dms','ipc','call']
+        if action=='notifications':return ipc+['notifications','open']
+        if action=='dnd-get':return ipc+['notifications','getDoNotDisturb']
+        if action=='dnd-on':return ipc+['notifications','enableDoNotDisturbUntil',section]
+        if action=='dnd-off':return ipc+['notifications','disableDoNotDisturb']
+        if action in ('settings','control'):
+            tab={'audio':'audio','power':'power_battery','network':'network','displays':'displays'}.get(section)
+            return ipc+['settings','openWith',tab] if tab else ipc+['settings','open']
+    if action in ('settings','control'):
+        if section=='network' and shutil.which('nm-connection-editor'):return ['nm-connection-editor']
+        if section=='audio' and shutil.which('pavucontrol'):return ['pavucontrol']
+        if shutil.which('gnome-control-center'):return ['gnome-control-center',{'audio':'sound','power':'power','network':'network','displays':'display'}.get(section,'')]
+    if action=='dnd-get':return ['printf','false']
+    raise ValueError('No active desktop backend supports this action.')
+
+if __name__=='__main__':
+    try:
+        argv=command(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else '')
+        if argv[0] in GUI_APPS and shutil.which('niri'):
+            argv=['niri','msg','action','spawn','--']+argv
+        os.execvp(argv[0],argv)
+    except (OSError,ValueError,IndexError) as error:
+        subprocess.run(['notify-send','Notch',str(error)],check=False);sys.exit(1)

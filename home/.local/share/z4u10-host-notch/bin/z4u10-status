@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""One bounded status sample; missing devices/services are normal."""
+import json
+import getpass
+import subprocess
+from pathlib import Path
+
+
+def output(command):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=1, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def snapshot():
+    network = "Jaringan —"
+    # LC_ALL=C below keeps nmcli state strings stable.
+    state = output(["nmcli", "-g", "STATE", "general"])
+    if state:
+        network = "Online" if state.startswith("connected") else "Offline"
+    volume = output(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+    audio = "Audio —"
+    if "MUTED" in volume:
+        audio = "Senyap"
+    elif volume.startswith("Volume: "):
+        try:
+            audio = f"Vol {round(float(volume.split()[1]) * 100)}%"
+        except (ValueError, IndexError):
+            pass
+    batteries = []
+    battery_state = ""
+    for device in sorted(Path("/sys/class/power_supply").glob("*")):
+        try:
+            if (device / "type").read_text().strip() != "Battery":
+                continue
+            capacity = int((device / "capacity").read_text().strip())
+            device_state = (device / "status").read_text().strip()
+            if not batteries:
+                battery_state = device_state
+            charging = device_state == "Charging"
+            batteries.append(f"{'Isi ' if charging else 'Bat '}{capacity}%")
+        except (OSError, ValueError):
+            continue
+    level = None
+    try:
+        if volume.startswith("Volume: "):
+            level = round(float(volume.split()[1]) * 100)
+    except (ValueError, IndexError):
+        pass
+    brightness = None
+    current, maximum = output(["brightnessctl", "get"]), output(["brightnessctl", "max"])
+    try:
+        if int(maximum) > 0:
+            brightness = round(int(current) * 100 / int(maximum))
+    except (ValueError, TypeError):
+        pass
+    connection = output(["nmcli", "-g", "NAME", "connection", "show", "--active"]).splitlines()
+    battery_percent = None
+    if batteries:
+        try:
+            battery_percent = int(batteries[0].split()[-1].rstrip("%"))
+        except ValueError:
+            pass
+    vpn = []
+    for line in output(["nmcli", "-t", "--escape", "no", "-f", "TYPE,NAME", "connection", "show", "--active"]).splitlines():
+        kind, _, name = line.partition(":")
+        if kind in ("vpn", "wireguard", "tun"):
+            vpn.append(name)
+    return {"batteryState": battery_state, "vpn": " / ".join(vpn), "network": network, "audio": audio, "battery": " / ".join(batteries),
+            "volume": level, "brightness": brightness, "connection": connection[0] if connection and network == "Online" else "",
+            "powerProfile": output(["powerprofilesctl", "get"]), "batteryPercent": battery_percent, "user": getpass.getuser(), "live": Path("/run/archiso").is_dir()}
+
+
+def fast_snapshot():
+    """Cheap kernel samples only; no child processes on the fast path."""
+    value=dict(brightness=None,batteryPercent=None,batteryState='')
+    for device in sorted(Path('/sys/class/backlight').glob('*')):
+        try:
+            maximum=int((device/'max_brightness').read_text())
+            current=int((device/'brightness').read_text())
+            if maximum>0:
+                value['brightness']=max(0,min(100,round(current*100/maximum)))
+                break
+        except (OSError,ValueError):continue
+    for device in sorted(Path('/sys/class/power_supply').glob('*')):
+        try:
+            if (device/'type').read_text().strip()!='Battery':continue
+            value['batteryPercent']=max(0,min(100,int((device/'capacity').read_text())))
+            value['batteryState']=(device/'status').read_text().strip()
+            break
+        except (OSError,ValueError):continue
+    return value
+
+
+def watch():
+    import time
+    previous=None
+    while True:
+        current=fast_snapshot()
+        if current!=previous:
+            print(json.dumps(current),flush=True)
+            previous=current
+        time.sleep(.2)
+
+
+if __name__ == "__main__":
+    # Stable English nmcli states regardless of desktop locale.
+    import os
+    os.environ["LC_ALL"] = "C"
+    import sys
+    if sys.argv[1:] == ['--watch']:watch()
+    else:print(json.dumps(snapshot()))

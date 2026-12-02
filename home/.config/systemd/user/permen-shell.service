@@ -1,0 +1,16 @@
+[Unit]
+Description=Permen Quickshell (bar, launcher, notifications, OSD)
+PartOf=graphical-session.target
+After=graphical-session.target
+Conflicts=macshell-niri.service dms.service
+
+[Service]
+Type=simple
+Environment=QS_ICON_THEME=MacTahoe-dark
+Environment=QT_QPA_PLATFORMTHEME=gtk3
+ExecStart=/usr/bin/qs -c permen
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=niri.service

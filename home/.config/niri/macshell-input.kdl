@@ -1,0 +1,15 @@
+input {
+    keyboard {
+        repeat-rate 35
+        repeat-delay 250
+    }
+    mouse {
+        accel-speed 0
+    }
+    touchpad {
+        scroll-factor 0.7
+        natural-scroll
+        tap
+        dwt
+    }
+}

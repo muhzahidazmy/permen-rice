@@ -1,0 +1,13 @@
+[Unit]
+Description=Permen: lock screen before sleep and on loginctl lock-session
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.config/quickshell/permen/scripts/sleep-lock.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=niri.service

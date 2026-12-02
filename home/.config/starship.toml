@@ -1,0 +1,209 @@
+# Permen: rounded lavender directory and acid Git branch.
+add_newline = true
+command_timeout = 800
+scan_timeout = 10
+format = "$directory$git_branch$git_status$git_state$status "
+
+right_format = ""
+palette = "permen"
+
+[palettes.permen]
+canvas = "#0E1620"
+pill = "#1B2B3A"
+text = "#EEF0EC"
+muted = "#9FB2C4"
+path = "#8FB3D1"
+git = "#D4FF3F"
+cyan = "#8FF0E0"
+error = "#FF7A8A"
+amber = "#FFD15C"
+
+# ── Username — inside single pill ──────────────────────────
+[username]
+format = "[  $user](bg:pill $style)"
+style_user = "fg:muted"
+style_root = "fg:error bold"
+show_always = true
+disabled = false
+
+[hostname]
+ssh_only = true
+format = "[@$hostname ](bg:pill fg:muted)"
+trim_at = "."
+disabled = false
+
+# ── Directory — square block ───
+[directory]
+format = "[](fg:path)[ $path ]($style)[](fg:path)[$read_only]($read_only_style)"
+style = "bg:path fg:canvas bold"
+read_only = " "
+read_only_style = "fg:error"
+truncation_length = 2
+truncation_symbol = "…/"
+truncate_to_repo = true
+fish_style_pwd_dir_length = 1
+home_symbol = "~"
+use_logical_path = true
+disabled = false
+
+# ── Git — beside the path block ───────────────────────────────
+[git_branch]
+format = " [](fg:git)[$branch]($style)[](fg:git)"
+style = "bg:git fg:canvas bold"
+symbol = ""
+disabled = false
+
+[git_status]
+format = "([ $all_status$ahead_behind](fg:text))"
+style = "fg:text"
+conflicted = "✖"
+ahead = "⇡"
+behind = "⇣"
+diverged = "⇕"
+untracked = "…"
+staged = "·+"
+modified = "•"
+renamed = "›"
+deleted = "—"
+stashed = "≡"
+up_to_date = ""
+typechanged = "≠"
+disabled = false
+
+[git_state]
+format = "[ \\($state( $progress_current/$progress_total)\\)](fg:amber)"
+style = "fg:amber"
+
+[git_commit]
+only_detached = true
+format = "[\\($hash$tag\\)](bg:pill fg:muted)"
+commit_hash_length = 7
+tag_symbol = "·"
+
+# ── Languages — inside single pill, muted ──────────────────
+[nodejs]
+format = "[ 󰎙 $version ](bg:pill fg:cyan)"
+style = "bg:pill fg:cyan"
+symbol = ""
+version_format = "${raw}"
+disabled = false
+
+[python]
+format = "[  $version ](bg:pill fg:amber)"
+style = "bg:pill fg:amber"
+symbol = ""
+version_format = "${raw}"
+pyenv_version_name = false
+disabled = false
+
+[rust]
+format = "[  $version ](bg:pill fg:error)"
+style = "fg:error bold"
+symbol = ""
+version_format = "${raw}"
+disabled = false
+
+[golang]
+format = "[  $version ](bg:pill fg:cyan)"
+style = "bg:pill fg:cyan"
+symbol = ""
+version_format = "${raw}"
+disabled = false
+
+[java]
+format = "[  $version ](bg:pill fg:error)"
+style = "fg:error bold"
+symbol = ""
+version_format = "${raw}"
+disabled = false
+
+[docker_context]
+format = "[  $context ](bg:pill fg:cyan)"
+style = "bg:pill fg:cyan"
+symbol = ""
+only_with_files = true
+disabled = false
+
+[kubernetes]
+disabled = true
+
+# ── Duration — inside pill ─────────────────────────────────
+[cmd_duration]
+format = "[ · $duration](bg:pill fg:muted)"
+min_time = 2500
+show_milliseconds = false
+disabled = false
+
+# ── Status — show on failure ───────────────────────────
+[status]
+format = "[  exit $status]($style)"
+style = "fg:error bold"
+symbol = ""
+success_symbol = ""
+disabled = false
+
+# ── Time — inside pill ─────────────────────────────────────
+[time]
+format = "[ · $time ](bg:pill fg:muted)"
+style = "bg:pill fg:muted"
+time_format = "%H:%M"
+use_12hr = false
+disabled = false
+
+# ── Input marker follows the terminal foreground ───────────
+[character]
+success_symbol = "[❯](bold)"
+error_symbol = "[✗](bold)"
+vicmd_symbol = "[❮](bold)"
+format = " $symbol "
+disabled = false
+
+# ── Jobs — inside pill ─────────────────────────────────────
+[jobs]
+format = "[ 󰄮 $number ](bg:pill fg:muted)"
+style = "bg:pill fg:muted"
+symbol = "󰄮"
+number_threshold = 1
+disabled = false
+
+# ── Disable noise ──────────────────────────────────────────
+[aws]
+disabled = true
+[gcloud]
+disabled = true
+[azure]
+disabled = true
+[conda]
+disabled = true
+[dotnet]
+disabled = true
+[elixir]
+disabled = true
+[elm]
+disabled = true
+[haskell]
+disabled = true
+[julia]
+disabled = true
+[nim]
+disabled = true
+[php]
+disabled = true
+[ruby]
+disabled = true
+[terraform]
+disabled = true
+[package]
+disabled = true
+[memory_usage]
+disabled = true
+[battery]
+disabled = true
+[container]
+disabled = true
+[env_var]
+disabled = true
+[shell]
+disabled = true
+[shlvl]
+disabled = true

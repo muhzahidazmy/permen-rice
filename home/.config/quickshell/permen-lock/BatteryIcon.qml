@@ -1,0 +1,1 @@
+../permen/BatteryIcon.qml

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/z4u10-host-notch"
+export PATH="$HOME/.local/share/z4u10-host-notch/bin:$PATH"
+case "${1:-}" in
+  --autostart) desktop_env="${XDG_CURRENT_DESKTOP:-}"; [[ "${XDG_SESSION_TYPE:-}" == wayland && ":${desktop_env,,}:" == *:niri:* ]] || exit 0; exec qs -n -p "$config_dir" ;;
+  --stop) exec qs -p "$config_dir" kill ;;
+  --status) exec qs -p "$config_dir" ipc call hostNotch state ;;
+  --open) exec qs -p "$config_dir" ipc call hostNotch open "${2:-activity}" ;;
+  "") exec qs -n -p "$config_dir" ;;
+  *) echo "Usage: z4u10-host-notch [--stop|--status|--open PAGE]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,1 @@
+../permen/DesktopLyricsState.qml

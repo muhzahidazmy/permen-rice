@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Per-user desktop activity and managed screen recording for z4u10."""
+import json
+import fcntl
+import hashlib
+import os
+import re
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def runtime():
+    directory = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+    if directory.stat().st_uid != os.getuid() or not directory.is_dir():
+        raise ValueError('Invalid user runtime directory')
+    return directory
+
+
+def read(path):
+    try:
+        if path.stat().st_size > 65536:
+            return {}
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def atomic(path, value):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.z4u10-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(value, stream)
+            stream.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def process_token(pid):
+    try:
+        directory = Path('/proc') / str(int(pid))
+        if directory.stat().st_uid != os.getuid():
+            return ''
+        return directory.joinpath('stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return ''
+
+
+def valid_record(value):
+    try:
+        return bool(value.get('token')) and process_token(value['pid']) == value['token'] and (Path('/proc') / str(value['pid']) / 'comm').read_text().strip() == 'wf-recorder'
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+# High-confidence secret shapes only; a generic entropy check would flag ordinary text.
+SECRETS = (
+    ('Private key', re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----')),
+    ('AWS access key', re.compile(r'\b(?:AKIA|ASIA)[0-9A-Z]{16}\b')),
+    ('GitHub token', re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})')),
+    ('GitLab token', re.compile(r'\bglpat-[A-Za-z0-9_-]{20,}')),
+    ('Slack token', re.compile(r'\bxox[abprs]-[A-Za-z0-9-]{10,}')),
+    ('Anthropic API key', re.compile(r'\bsk-ant-[A-Za-z0-9_-]{20,}')),
+    ('Stripe live key', re.compile(r'\b[rs]k_live_[A-Za-z0-9]{20,}')),
+    ('API key', re.compile(r'\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}')),
+    ('Google API key', re.compile(r'\bAIza[0-9A-Za-z_-]{35}\b')),
+    ('JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')),
+    ('Bearer token', re.compile(r'(?i)\bauthorization:\s*bearer\s+\S{20,}')),
+    ('Password in URL', re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]{4,}@')),
+)
+GUARD_SECONDS = 30
+
+
+def classify(text, types=()):
+    if any(kind.startswith('x-kde-passwordManagerHint') for kind in types):
+        return 'Password'
+    return next((label for label, pattern in SECRETS if pattern.search(text)), None)
+
+
+def digest(data):
+    return hashlib.sha256(data.rstrip(b'\n')).hexdigest()
+
+
+def clip_check(data):
+    """Called by `wl-paste --watch`; stores only the label and a hash, never the secret."""
+    path = runtime() / 'z4u10-clipboard.json'
+    if len(data) > 65536:
+        return
+    try:
+        types = subprocess.run(['wl-paste', '--list-types'], capture_output=True, text=True, timeout=2).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        types = []
+    label = classify(data.decode('utf-8', 'replace'), types)
+    if not label:
+        old = read(path).get('hash')
+        if old and old != digest(data):
+            # The secret left the clipboard; it may still sit in history.
+            purge_history(old)
+            path.unlink(missing_ok=True)
+        return
+    value = dict(kind='clipboard', title=label, hash=digest(data), started=time.time())
+    atomic(path, value)
+    subprocess.Popen([sys.argv[0], 'clip-expire', value['hash']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def purge_history(value):
+    """Remove matching entries from the DMS clipboard history, when DMS is present."""
+    try:
+        entries = json.loads(subprocess.run(['dms', 'clipboard', 'history', '--json'], capture_output=True, timeout=5).stdout or b'[]')
+        for entry in [entry for entry in entries if not entry.get('isImage')][:10]:
+            content = subprocess.run(['dms', 'clipboard', 'get', str(int(entry['id']))], capture_output=True, timeout=5).stdout
+            if digest(content) == value:
+                subprocess.run(['dms', 'clipboard', 'delete', str(int(entry['id']))], capture_output=True, timeout=5)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        pass
+
+
+def clip_clear(expected=None):
+    path = runtime() / 'z4u10-clipboard.json'
+    guard = read(path)
+    value = guard.get('hash')
+    if not value or (expected is not None and expected != value):
+        return
+    try:
+        current = subprocess.run(['wl-paste', '--no-newline'], capture_output=True, timeout=2).stdout
+        if digest(current) == value:
+            subprocess.run(['wl-copy', '--clear'], timeout=2, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    purge_history(value)
+    path.unlink(missing_ok=True)
+
+
+def privacy(objects):
+    """Apps capturing the camera, microphone or screen, from a `pw-dump` object list."""
+    nodes = {item.get('id'): item for item in objects if str(item.get('type', '')).endswith(':Node')}
+    found = {}
+    for item in objects:
+        if not str(item.get('type', '')).endswith(':Link'):
+            continue
+        info = item.get('info') or {}
+        source, sink = nodes.get(info.get('output-node-id')), nodes.get(info.get('input-node-id'))
+        if not source or not sink or info.get('state') not in ('active', 'paused', 'negotiating', 'allocating'):
+            continue
+        source_props, sink_props = (source.get('info') or {}).get('props') or {}, (sink.get('info') or {}).get('props') or {}
+        kind = source_props.get('media.class', '')
+        if not str(sink_props.get('media.class', '')).startswith('Stream/Input/') or sink_props.get('stream.monitor') in (True, 'true'):
+            continue
+        # Sink monitors (visualizers, recorders of playback) are not the microphone.
+        if kind.startswith('Audio/Source'):
+            sensor = 'microphone'
+        elif kind.startswith('Video/Source'):
+            sensor = 'camera' if source_props.get('device.api') in ('v4l2', 'libcamera') else 'screen'
+        else:
+            continue
+        app = str(sink_props.get('application.name') or sink_props.get('application.process.binary') or sink_props.get('node.name') or 'Unknown app')[:60]
+        found[(sensor, sink['id'])] = dict(sensor=sensor, app=app, node=sink['id'])
+    order = ('camera', 'screen', 'microphone')
+    return sorted(found.values(), key=lambda use: (order.index(use['sensor']), use['app']))
+
+
+def privacy_state():
+    try:
+        output = subprocess.run(['pw-dump'], capture_output=True, timeout=3).stdout
+        return privacy(json.loads(output or b'[]'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def privacy_cut(node):
+    """Disconnect one capture stream; only stream nodes from the current privacy list qualify."""
+    if not any(use['node'] == node for use in privacy_state()):
+        raise ValueError('Not an active capture stream')
+    subprocess.run(['pw-cli', 'destroy', str(node)], capture_output=True, timeout=3, check=False)
+
+
+def nm_fields(line):
+    """Split one `nmcli -t` line; nmcli escapes literal colons as \\:."""
+    return [field.replace('\\:', ':') for field in re.split(r'(?<!\\):', line.rstrip('\n'))]
+
+
+def physical_bytes():
+    """Received and sent bytes of physical interfaces only, so VPN traffic is not counted twice."""
+    rx = tx = 0
+    for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
+        name, _, numbers = line.partition(':')
+        name = name.strip()
+        if name and Path('/sys/class/net', name, 'device').exists():
+            values = numbers.split()
+            rx, tx = rx + int(values[0]), tx + int(values[8])
+    return rx, tx
+
+
+def network_state(run=subprocess.run):
+    vpn, wifi = [], None
+    try:
+        active = run(['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show', '--active'], capture_output=True, text=True, timeout=3).stdout
+        vpn = sorted({fields[0][:60] for fields in map(nm_fields, active.splitlines()) if len(fields) == 2 and fields[1] in ('vpn', 'wireguard', 'tun')})
+        for fields in map(nm_fields, run(['nmcli', '-t', '-f', 'ACTIVE,SSID,SECURITY', 'device', 'wifi', 'list', '--rescan', 'no'], capture_output=True, text=True, timeout=3).stdout.splitlines()):
+            if len(fields) == 3 and fields[0] == 'yes':
+                wifi = dict(ssid=fields[1][:60], open=fields[2] in ('', '--'))
+                break
+    except (OSError, subprocess.SubprocessError):
+        pass
+    now, (rx, tx) = time.time(), physical_bytes()
+    path = runtime() / 'z4u10-net.json'
+    last = read(path)
+    atomic(path, dict(time=now, rx=rx, tx=tx))
+    span = now - last.get('time', now)
+    rate = lambda new, old: max(0, int((new - old) / span)) if 0 < span < 30 and isinstance(old, int) else 0
+    return dict(vpn=vpn, wifi=wifi, down=rate(rx, last.get('rx')), up=rate(tx, last.get('tx')))
+
+
+def devices_state(power=Path('/sys/class/power_supply'), run=subprocess.run):
+    """Charger, laptop battery and connected Bluetooth devices."""
+    def value(path, name):
+        try:
+            return (path / name).read_text().strip()
+        except OSError:
+            return ''
+    plugged, battery, status = False, None, ''
+    for supply in sorted(power.iterdir()) if power.is_dir() else []:
+        kind = value(supply, 'type')
+        if kind in ('Mains', 'USB') and value(supply, 'online') == '1':
+            plugged = True
+        # Peripheral batteries (mice, headsets) report scope=Device; only the system battery counts here.
+        elif kind == 'Battery' and value(supply, 'scope') != 'Device' and battery is None and value(supply, 'capacity').isdigit():
+            battery, status = int(value(supply, 'capacity')), value(supply, 'status')
+    bluetooth = []
+    try:
+        output = run(['busctl', '--system', '--json=short', 'call', 'org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects'], capture_output=True, text=True, timeout=3).stdout
+        for path, interfaces in sorted(json.loads(output)['data'][0].items()) if output else []:
+            device = interfaces.get('org.bluez.Device1')
+            if device and device.get('Connected', {}).get('data'):
+                level = interfaces.get('org.bluez.Battery1', {}).get('Percentage', {}).get('data')
+                bluetooth.append(dict(id=path.rsplit('/', 1)[-1], name=str(device.get('Alias', device.get('Name', {})).get('data') or 'Bluetooth device')[:60], icon=str(device.get('Icon', {}).get('data') or ''), battery=level if isinstance(level, int) else None))
+    except (OSError, ValueError, KeyError, IndexError, AttributeError, subprocess.SubprocessError):
+        pass
+    return dict(plugged=plugged, battery=battery, charging=status == 'Charging', bluetooth=bluetooth)
+
+
+def snapshot():
+    directory = runtime()
+    record = read(directory / 'z4u10-recording.json')
+    if valid_record(record):
+        return dict(kind='recording', title='Recording screen', seconds=max(0, int(time.time() - record['started'])), path=record['path'])
+    guard = read(directory / 'z4u10-clipboard.json')
+    if guard.get('kind') == 'clipboard' and isinstance(guard.get('started'), (int, float)):
+        left = int(guard['started'] + GUARD_SECONDS - time.time())
+        if 0 <= left <= GUARD_SECONDS:
+            return dict(kind='clipboard', title=guard.get('title', 'Secret'), seconds=left)
+    event = read(directory / 'z4u10-activity.json')
+    age = time.time() - event.get('updated', 0)
+    if event.get('kind') in ('package', 'task') and -1 <= age < 86400:
+        if event.get('kind') == 'task' and event.get('started'):
+            end = event['updated'] if event.get('phase') in ('done', 'error') else time.time()
+            event['seconds'] = max(0, int(end - event['started']))
+        if event.get('phase') in ('done', 'error'):
+            if age < 8:
+                return event
+        elif event.get('token') and process_token(event.get('pid')) == event['token']:
+            return event
+    return {'kind': 'idle'}
+
+
+def publish(value):
+    kind = value.get('kind')
+    phases = ('running', 'done', 'error') if kind == 'package' else ('running', 'waiting', 'done', 'error') if kind == 'task' else ()
+    if value.get('phase') not in phases:
+        raise ValueError('Invalid activity')
+    if kind == 'task' and value.get('source') not in ('terminal', 'agent'):
+        raise ValueError('Invalid task source')
+    progress = value.get('progress')
+    if progress is not None and (type(progress) is not int or not 0 <= progress <= 100):
+        raise ValueError('Invalid progress')
+    title, detail = value.get('title', ''), value.get('detail', '')
+    if not isinstance(title, str) or not isinstance(detail, str) or len(title) > 160 or len(detail) > 240:
+        raise ValueError('Invalid activity text')
+    pid = value.get('pid')
+    if type(pid) is not int or not process_token(pid):
+        raise ValueError('Invalid publisher')
+    now = time.time()
+    event = dict(kind=kind, title=title, detail=detail, progress=progress, phase=value['phase'], pid=pid, token=process_token(pid), updated=now)
+    if kind == 'task':
+        # One task slot: the newest publisher wins; the same publisher keeps its start time.
+        previous = read(runtime() / 'z4u10-activity.json')
+        mine = previous.get('kind') == 'task' and previous.get('pid') == pid and previous.get('token') == event['token']
+        # A delayed "running" that lands just after its own completion must not resurrect the task.
+        if mine and value['phase'] == 'running' and previous.get('phase') in ('done', 'error') and now - previous.get('updated', 0) < 2:
+            return
+        same = mine and previous.get('phase') in ('running', 'waiting')
+        started = value.get('started')
+        if not (isinstance(started, (int, float)) and now - 86400 < started <= now + 1):
+            started = previous['started'] if same and previous.get('started') else now
+        event.update(source=value['source'], started=started)
+    atomic(runtime() / 'z4u10-activity.json', event)
+
+
+def task(arguments):
+    """task <running|waiting|done|error> <terminal|agent> <pid> <title> [detail] [started-epoch]"""
+    if not 4 <= len(arguments) <= 6:
+        raise ValueError('Usage: z4u10-activity task PHASE SOURCE PID TITLE [DETAIL] [STARTED]')
+    phase, source, pid, title = arguments[:4]
+    detail = arguments[4] if len(arguments) > 4 else ''
+    started = float(arguments[5]) if len(arguments) > 5 else None
+    publish(dict(kind='task', phase=phase, source=source, pid=int(pid), title=title[:160], detail=detail[:240], progress=None, started=started))
+
+
+def parent_pid(pid):
+    # The command name in /proc/PID/stat is parenthesised and may contain spaces or ')'.
+    return int((Path('/proc') / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[1])
+
+
+def window_for(pid, windows, parent=parent_pid):
+    """Walk up from a shell or agent process to the niri window that owns it."""
+    # shortcut: one process with several windows (single-instance terminals) maps to any of them; match by title if that matters.
+    owners = {window.get('pid'): window['id'] for window in windows if window.get('pid')}
+    for _ in range(64):
+        if pid in owners:
+            return owners[pid]
+        if pid <= 1:
+            return None
+        try:
+            pid = parent(pid)
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
+
+
+def focus_task(run=subprocess.run):
+    event = read(runtime() / 'z4u10-activity.json')
+    if event.get('kind') != 'task' or not event.get('token') or process_token(event.get('pid')) != event['token']:
+        return False
+    try:
+        windows = json.loads(run(['niri', 'msg', '-j', 'windows'], capture_output=True, text=True, timeout=2).stdout or '[]')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    window = window_for(event['pid'], windows)
+    if window is None:
+        return False
+    run(['niri', 'msg', 'action', 'focus-window', '--id', str(window)], timeout=2)
+    return True
+
+
+def record_start():
+    directory = runtime()
+    if valid_record(read(directory / 'z4u10-recording.json')):
+        return
+    destination = Path.home() / 'Videos' / 'Recordings'
+    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = destination / (time.strftime('z4u10-%Y%m%d-%H%M%S-') + str(time.time_ns() % 1000000) + '.mp4')
+    command = ['wf-recorder', '-f', str(path), '-r', '30', '-c', 'libx264', '-p', 'preset=ultrafast']
+    try:
+        output = subprocess.run(['niri', 'msg', '--json', 'focused-output'], text=True, capture_output=True, timeout=2, check=False)
+        name = json.loads(output.stdout).get('name')
+        if isinstance(name, str) and name:
+            command += ['-o', name]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    with (directory / 'z4u10-recorder.log').open('wb') as log:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, umask=0o077)
+    time.sleep(.6)
+    if child.poll() is not None:
+        raise RuntimeError('Screen recorder could not start. Check ' + str(directory / 'z4u10-recorder.log'))
+    atomic(directory / 'z4u10-recording.json', dict(pid=child.pid, token=process_token(child.pid), started=time.time(), path=str(path)))
+
+
+def record_stop():
+    path = runtime() / 'z4u10-recording.json'
+    record = read(path)
+    if not valid_record(record):
+        path.unlink(missing_ok=True)
+        return
+    os.kill(record['pid'], signal.SIGINT)
+    for _ in range(80):
+        if not valid_record(record):
+            path.unlink(missing_ok=True)
+            subprocess.run(['notify-send', 'Recording saved', record['path']], check=False)
+            return
+        time.sleep(.1)
+    raise RuntimeError('Recorder is still finalizing the video. Try stopping again.')
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'state'
+    if mode == 'publish':
+        line = sys.stdin.readline(65537)
+        if len(line) > 65536:
+            raise ValueError('Activity too large')
+        publish(json.loads(line))
+    elif mode == 'task':
+        task(sys.argv[2:])
+    elif mode == 'clip-check':
+        clip_check(sys.stdin.buffer.read(65537))
+        return
+    elif mode == 'clip-expire':
+        time.sleep(GUARD_SECONDS)
+        clip_clear(sys.argv[2] if len(sys.argv) > 2 else '')
+        return
+    elif mode == 'clip-clear':
+        clip_clear()
+    elif mode == 'pulse':
+        # One process per poll for everything the notch watches on a timer.
+        print(json.dumps(dict(privacy=privacy_state(), network=network_state(), devices=devices_state())))
+        return
+    elif mode == 'devices':
+        print(json.dumps(devices_state()))
+        return
+    elif mode == 'network':
+        print(json.dumps(network_state()))
+        return
+    elif mode == 'privacy':
+        print(json.dumps(privacy_state()))
+        return
+    elif mode == 'privacy-cut':
+        privacy_cut(int(sys.argv[2]))
+        return
+    elif mode == 'focus':
+        sys.exit(0 if focus_task() else 1)
+    elif mode == 'clip-keep':
+        (runtime() / 'z4u10-clipboard.json').unlink(missing_ok=True)
+    elif mode in ('record-start', 'record-stop', 'record-toggle'):
+        with (runtime() / 'z4u10-recording.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if mode == 'record-start':
+                record_start()
+            elif mode == 'record-stop':
+                record_stop()
+            else:
+                record_stop() if valid_record(read(runtime() / 'z4u10-recording.json')) else record_start()
+    elif mode != 'state':
+        raise ValueError('Unknown activity command')
+    print(json.dumps(snapshot()))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        if len(sys.argv) > 1 and sys.argv[1].startswith('record-'):
+            subprocess.run(['notify-send', 'Screen recording', str(error)], check=False)
+        sys.exit('z4u10-activity: ' + str(error))

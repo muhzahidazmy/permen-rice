@@ -1,0 +1,13 @@
+[Unit]
+Description=Permen night light (wlsunset, 18:00-06:00)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.config/quickshell/permen/scripts/nightlight.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=niri.service

@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Use native brightnessctl from the system or the active MacShell installation."""
+from pathlib import Path
+import os,runpy,shutil,sys
+
+def native():
+    here=Path(__file__).resolve()
+    paths=[p for p in os.environ.get('PATH','').split(os.pathsep) if Path(p or '.').resolve()!=here.parent]
+    found=shutil.which('brightnessctl',path=os.pathsep.join(paths))
+    if found and Path(found).resolve()!=here:
+        with open(found,'rb') as stream:
+            if stream.read(4)==b'\x7fELF':return found
+    source=runpy.run_path(str(here.with_name('z4u10-host-action')))['active_macshell']()
+    candidate=source.parent/'bin/brightnessctl' if source else None
+    if candidate and candidate.is_file() and candidate.resolve()!=here and os.access(candidate,os.X_OK):return str(candidate)
+    raise FileNotFoundError('No native brightnessctl is available.')
+
+if __name__=='__main__':
+    try:os.execv(native(),['brightnessctl',*sys.argv[1:]])
+    except OSError as error:print(str(error),file=sys.stderr);sys.exit(1)

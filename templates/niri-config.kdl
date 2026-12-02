@@ -1,0 +1,56 @@
+// niri config created by the Permen installer.
+// Put your own settings (monitors, keyboard layout, extra window rules) in this file.
+// Permen's look, animations and keys come from the files included at the bottom,
+// which are loaded last so they win over earlier settings.
+// Reference: https://github.com/YaLTeR/niri/wiki/Configuration:-Introduction
+
+input {
+    keyboard {
+        xkb {
+            // layout "us"
+        }
+        numlock
+    }
+    focus-follows-mouse max-scroll-amount="0%"
+}
+
+// Example monitor block. Run `niri msg outputs` to see the names.
+// output "eDP-1" {
+//     scale 1.5
+// }
+
+layout {
+    center-focused-column "never"
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+    default-column-width { proportion 0.5; }
+}
+
+cursor {
+    xcursor-theme "@CURSOR_THEME@"
+    xcursor-size @CURSOR_SIZE@
+}
+
+// The Permen wallpaper/desktop layer stays visible behind the overview.
+layer-rule {
+    match namespace="^quickshell$"
+    place-within-backdrop true
+}
+
+environment {
+    TERMINAL "@TERMINAL@"
+}
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+prefer-no-csd
+screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
+
+include "macshell-input.kdl"
+include "permen-binds.kdl"
+include "permen.kdl"

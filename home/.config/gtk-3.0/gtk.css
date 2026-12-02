@@ -1,0 +1,60 @@
+/* Permen rice — libadwaita / GTK colors (ink windows, lavender accent, acid focus). */
+@define-color accent_color #D4FF3F;
+@define-color accent_bg_color #D4FF3F;
+@define-color accent_fg_color #0E1620;
+@define-color destructive_bg_color #FF7A8A;
+@define-color destructive_fg_color #0E1620;
+@define-color success_bg_color #D4FF3F;
+@define-color success_fg_color #0E1620;
+@define-color warning_bg_color #FFD15C;
+@define-color warning_fg_color #0E1620;
+@define-color window_bg_color #0E1620;
+@define-color window_fg_color #EEF0EC;
+@define-color view_bg_color #0A1118;
+@define-color view_fg_color #EEF0EC;
+@define-color headerbar_bg_color #1B2B3A;
+@define-color headerbar_fg_color #EEF0EC;
+@define-color headerbar_backdrop_color #0E1620;
+@define-color sidebar_bg_color #142230;
+@define-color sidebar_fg_color #EEF0EC;
+@define-color card_bg_color #1B2B3A;
+@define-color card_fg_color #EEF0EC;
+@define-color popover_bg_color #1B2B3A;
+@define-color popover_fg_color #EEF0EC;
+@define-color dialog_bg_color #1B2B3A;
+@define-color dialog_fg_color #EEF0EC;
+@define-color theme_bg_color #0E1620;
+@define-color theme_fg_color #EEF0EC;
+@define-color theme_base_color #0A1118;
+@define-color theme_text_color #EEF0EC;
+@define-color theme_selected_bg_color #D4FF3F;
+@define-color theme_selected_fg_color #0E1620;
+
+/* Keep widget geometry and application fonts intact; settings.ini owns Gabarito. */
+button:focus,
+entry:focus,
+spinbutton:focus,
+combobox:focus,
+checkbutton:focus,
+scale:focus {
+  outline: 2px solid @accent_bg_color;
+  outline-offset: 1px;
+}
+
+menu,
+popover.background {
+  background-color: @popover_bg_color;
+  color: @popover_fg_color;
+}
+menuitem:hover,
+modelbutton:hover {
+  background-color: alpha(@accent_bg_color, 0.18);
+}
+entry selection,
+textview text selection,
+treeview.view:selected,
+iconview.view:selected {
+  background-color: @theme_selected_bg_color;
+  color: @theme_selected_fg_color;
+}
+

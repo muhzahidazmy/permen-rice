@@ -1,0 +1,11 @@
+{
+  "title": "Permen / Fold",
+  "created": "2026-12-01",
+  "type": "original-programmatic-artwork",
+  "generator": "~/.config/quickshell/permen/scripts/generate-wallpaper.py",
+  "dimensions": [3840, 2160],
+  "palette": ["#8FB3D1", "#0E1620", "#A492E8", "#75629F", "#3D2D5B", "#DDD3F5", "#C9B9EF", "#907CBF"],
+  "description": "Restrained architectural folded planes, lavender and plum. No characters, flowers, typography or slogans.",
+  "external_images": false,
+  "network_required": false
+}

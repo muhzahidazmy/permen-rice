@@ -1,0 +1,18 @@
+ActivityService 1.0 ActivityService.qml
+LiveStatus 1.0 LiveStatus.qml
+NotchSurface 1.0 NotchSurface.qml
+DynamicIsland 1.0 DynamicIsland.qml
+NotchButton 1.0 NotchButton.qml
+NotchTools 1.0 NotchTools.qml
+NotchService 1.0 NotchService.qml
+NotchField 1.0 NotchField.qml
+NotchMirror 1.0 NotchMirror.qml
+LyricsView 1.0 LyricsView.qml
+LyricsService 1.0 LyricsService.qml
+RiceCalendar 1.0 RiceCalendar.qml
+RiceText 1.0 RiceText.qml
+Icon 1.0 Icon.qml
+CobaltSlider 1.0 CobaltSlider.qml
+IconButton 1.0 IconButton.qml
+singleton Style 1.0 Style.qml
+KaraokeLines 1.0 KaraokeLines.qml

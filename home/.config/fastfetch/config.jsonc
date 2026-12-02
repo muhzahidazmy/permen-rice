@@ -1,0 +1,27 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "kitty",
+    "source": "~/.config/fastfetch/permen.png",
+    "width": 12,
+    "height": 6,
+    "padding": { "top": 0, "left": 0, "right": 2 }
+  },
+  "display": {
+    "separator": " ",
+    "brightColor": false,
+    "color": { "keys": "#9FB2C4", "output": "#EEF0EC" },
+    "key": { "width": 7 }
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "{##D4FF3F}{user-name}{##9FB2C4}@{host-name}{#}",
+      "color": { "user": "#D4FF3F", "at": "#9FB2C4", "host": "#9FB2C4" }
+    },
+    { "type": "os", "key": "os", "format": "Fedora {version-id}" },
+    { "type": "wm", "key": "wm", "format": "{pretty-name} {version}" },
+    { "type": "custom", "key": "shell", "format": "quickshell" },
+    { "type": "terminal", "key": "term", "format": "{pretty-name}" }
+  ]
+}
