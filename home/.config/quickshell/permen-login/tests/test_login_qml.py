@@ -71,8 +71,8 @@ ShellRoot {
                 root.check(input.text.length===4096 && GreeterState.passwordBuffer.length===4096,"password truncated");
                 root.check(input.clip && input.echoMode===TextInput.Password,"password masking/clipping");
                 const error=root.find(host,"loginFeedback");
-                root.check(error.textFormat===Text.PlainText && error.width<500 && error.height>30,"bounded wrapped feedback");
                 const auth=root.find(host,"loginAuth");
+                root.check(error.textFormat===Text.PlainText && error.width<=auth.width+1 && error.height>30,"bounded wrapped feedback");
                 root.check(auth.height>=error.y+error.height-1,"feedback excluded from card height");
                 const scroll=root.find(host,"loginScroll");
                 root.check(scroll.visible,"primary login card not visible");

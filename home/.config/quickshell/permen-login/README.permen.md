@@ -4,7 +4,7 @@ This is an independent copy of the UI embedded in `dms-greeter 2.1.1` (DankMater
 
 ## Scope
 
-- Lavender background, large clock, cream bordered card, bundled Gabarito font and local profile picture match the Permen lock screen.
+- Same Bento layout and Bengkel palette as the Permen lock screen: steel background, cream clock poster with an orange date sticker, and sticker tiles for sign-in (profile picture + password), session, power and battery status. The Gabarito font is bundled.
 - The profile picture comes from `/var/lib/AccountsService/icons/<user>` (set by the installer, or by GNOME/KDE account settings), then from an optional `assets/permen/<user>.jpg` bundled next to this UI; otherwise the user's initial is shown. The greeter never reads home folders.
 - Passwords remain masked and untruncated with clipping/native scrolling. Authentication feedback is plain text and wraps within the card; the card scrolls on short screens.
 - Existing DMS user/manual-username, session picker, keyboard, external-auth, power menu and login behavior are retained. The production entrypoint, greeter surface, state, memory and authentication/session backend are unchanged. `GreeterContent.qml` differs only in the component used to draw the UI.
